@@ -776,7 +776,7 @@ body.calm .desk-inner { transition: none; }
 .tl-gap { position: relative; }
 .tl-gap::after { content: ""; position: absolute; inset: -4px 0; } /* ô "Trống … bấm để thêm việc": cao 38 → 46 */
 .day-info { align-self: stretch; justify-content: center; }      /* dòng ngày ở trang Tuần: cao bằng ô thứ (50) */
-/* 1.8.0: chỉ áp cho cột biểu đồ (button.col). Trước đây ".col::after" phủ lên cả các dòng .set-row.col trong
+/* Chỉ áp cho cột biểu đồ (button.col). Trước đây ".col::after" phủ lên cả các dòng .set-row.col trong
    Cài đặt nên các nút chọn ở đó (nhắc trước, thời gian tập trung, mục tiêu…) không bấm được. */
 button.col { position: relative; }
 button.col::after { content: ""; position: absolute; inset: 0 -4px; }  /* cột biểu đồ 7 ngày: rộng 43 → 51, chạm vào nhau ở giữa khe */
@@ -1103,14 +1103,6 @@ body.calm .mic.rec { animation: none; }
 .voice-hint .vh-x { flex: none; position: relative; width: 32px; height: 32px; display: grid; place-items: center; color: inherit; opacity: 0.8; }
 .voice-hint .vh-x::after { content: ""; position: absolute; inset: -6px; }
 .voice-hint .vh-x svg { width: 18px; height: 18px; }
-/* 1.8.0: ghi âm trong app — đồng hồ đếm và thanh độ lớn tiếng; nút micro khi đang chờ Gemini chép lời */
-.voice-hint .vh-time { display: inline; margin: 0 0 0 4px; font-size: inherit; opacity: 1; font-variant-numeric: tabular-nums; }
-.voice-hint .vh-level { display: block; height: 5px; margin-top: 9px; border-radius: 3px; background: rgba(127, 127, 127, 0.35); overflow: hidden; }
-.voice-hint .vh-level > i { display: block; width: 0; height: 100%; border-radius: inherit; background: currentColor; transition: width 0.12s linear; }
-.mic.busy, .quick .mic.busy { background: var(--accent-soft); color: var(--accent-ink); }
-.mic.busy svg { animation: mic-wait 1s ease-in-out infinite; }
-@keyframes mic-wait { 50% { opacity: 0.35; } }
-body.calm .mic.busy svg { animation: none; }
 
 /* ---------- Trợ lý lập kế hoạch (1.7.0) ---------- */
 .plan-cta {
@@ -1152,31 +1144,6 @@ button.pr-time.guess::after { content: ""; position: absolute; inset: -8px -6px;
 .pr-note svg { flex: none; width: 14px; height: 14px; margin-top: 1px; }
 #plan-create { margin-top: 14px; }
 #plan-create:disabled { opacity: 0.45; }
-
-/* ---------- Trợ lý AI Gemini (1.8.0) ---------- */
-.plan-tools .plan-count { flex: 1; }
-.ai-btn { flex: none; gap: 6px; background: var(--accent-grad); color: var(--accent-text); font-weight: var(--fw-semi); }
-.ai-btn svg { width: 16px; height: 16px; }
-.ai-btn:disabled { opacity: 0.45; }
-.plan-ai-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 12px 12px 12px 14px; border-radius: 14px; background: var(--accent-soft); }
-.plan-ai-head > svg { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--accent-ink); }
-.plan-ai-head > div { flex: 1; min-width: 0; font-size: var(--fs-sub); line-height: 1.4; }
-.plan-ai-head b { display: block; font-weight: var(--fw-semi); color: var(--accent-ink); }
-.plan-ai-head > div > span { display: block; margin-top: 2px; color: var(--text); overflow-wrap: anywhere; }
-.plan-ai-head .text-btn { flex: none; align-self: center; max-width: 38%; text-align: right; line-height: 1.3; }
-/* Nút có chữ dài ("Bỏ, dùng cách xếp trên máy") xuống dòng riêng để lời khuyên của AI không bị ép thành cột hẹp */
-.plan-ai-head .text-btn.wide { flex-basis: 100%; max-width: none; margin: -4px 0 -2px; padding-left: 30px; text-align: left; }
-.plan-ai-head.err { background: var(--card); box-shadow: inset 3px 0 0 var(--p2), var(--shadow); }
-.plan-ai-head.err > svg, .plan-ai-head.err b { color: var(--p2); }
-.plan-ai-head .spin { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 2.5px solid var(--accent-ink); border-right-color: transparent; animation: ai-spin 0.8s linear infinite; }
-@keyframes ai-spin { to { transform: rotate(360deg); } }
-.plan-sub { margin: 2px 2px 0; font-size: var(--fs-foot); color: var(--muted); line-height: 1.35; }
-.pr-meta .tag.ai { background: transparent; box-shadow: inset 0 0 0 1px var(--accent-ink); color: var(--accent-ink); }
-.pr-why { margin-top: 4px; font-size: var(--fs-foot); color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
-.ai-key { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.ai-key .input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; background: var(--bg); }
-.set-row .d.ok { color: var(--accent-ink); }
-.set-row .d.bad { color: var(--p2); }
 
 @media (prefers-reduced-motion: reduce) {
   /* Chạy 1 lần rồi đứng yên: hiệu ứng lặp vô hạn mà chỉ rút ngắn thời gian thì sẽ nháy liên tục */

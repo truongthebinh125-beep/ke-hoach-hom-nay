@@ -1,14 +1,13 @@
 /*
  * Hôm Nay — giao diện và tương tác.
  * Phần lõi (ngày giờ, việc lặp lại, file Lịch, Phím tắt, kiểm tra dữ liệu) nằm trong core.js.
- * Không dùng thư viện bên ngoài. Máy chủ duy nhất app kết nối tới là Gemini API của Google (từ bản 1.8.0),
- * chỉ khi bạn đã dán khoá API của mình và chạm micro / bấm "AI đề xuất".
+ * Không dùng thư viện bên ngoài, không kết nối tới máy chủ nào khác.
  */
 (function () {
   'use strict';
 
   // Phải giống CORE_VERSION trong core.js và VERSION trong sw.js (xem sw.js).
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.8.1';
   const C = window.HomNayCore;
 
   // Màn hình khôi phục (lỗi L1): thay cho trang trắng khi core.js thiếu hoặc khác phiên bản với app.js,
@@ -205,37 +204,21 @@
       }
       localStorage.setItem('homnay-state', JSON.stringify(data));
     },
-    // Khoá API Gemini (1.8.0): lưu riêng một mục, không nằm trong dữ liệu chính nên không vào file sao lưu.
-    async getKey() {
-      if (!this.fallback) {
-        try {
-          const db = await this.open();
-          return await new Promise((resolve, reject) => {
-            const r = db.transaction('kv', 'readonly').objectStore('kv').get('aiKey');
-            r.onsuccess = () => resolve(typeof r.result === 'string' ? r.result : '');
-            r.onerror = () => reject(r.error);
-          });
-        } catch (e) { /* dùng localStorage */ }
-      }
-      return localStorage.getItem('homnay-ai-key') || '';
-    },
-    async setKey(v) {
-      if (!this.fallback) {
-        try {
-          const db = await this.open();
-          await new Promise((resolve, reject) => {
-            const tx = db.transaction('kv', 'readwrite');
-            const os = tx.objectStore('kv');
-            if (v) os.put(v, 'aiKey'); else os.delete('aiKey');
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
-          });
-          localStorage.removeItem('homnay-ai-key');
-          return;
-        } catch (e) { /* dùng localStorage */ }
-      }
-      if (v) localStorage.setItem('homnay-ai-key', v); else localStorage.removeItem('homnay-ai-key');
+    // 1.8.1: đã bỏ Trợ lý Gemini. Bản 1.8.0 lưu khoá API ở mục 'aiKey' (IndexedDB) hoặc 'homnay-ai-key'
+    // (localStorage): mỗi lần mở app đều xoá cả hai chỗ để khoá không còn nằm lại trên máy.
+    async dropOldKey() {
+      try { localStorage.removeItem('homnay-ai-key'); } catch (e) { /* không có localStorage */ }
+      if (this.fallback) return;
+      try {
+        const db = await this.open();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('kv', 'readwrite');
+          tx.objectStore('kv').delete('aiKey');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error);
+        });
+      } catch (e) { /* không mở được IndexedDB: không có gì để xoá */ }
     },
   };
 
@@ -245,7 +228,6 @@
   // demo: đang xem dữ liệu mẫu — không ghi gì xuống máy.
   let loaded = false;
   let demo = false;
-  const demoAiUsage = []; // lượt gọi Gemini trong lúc xem dữ liệu mẫu (vẫn tốn tiền thật): cộng vào bộ đếm thật khi thoát
   let halted = false; // khởi động lỗi: giữ nguyên màn hình khôi phục, không vẽ lại
   function commit() {
     clearTimeout(saveTimer);
@@ -308,8 +290,7 @@
     ensureVisible();
     applyCalm();
     const fn = { today: renderToday, week: renderWeek, habits: renderHabits, review: renderReview }[ui.tab] || renderToday;
-    // 1.8.0: giữ chữ đang dở trong ô Thêm nhanh khi vẽ lại trang (vd chữ Gemini vừa chép từ micro mà bạn
-    // chưa chạm vào ô; trước đây lần vẽ lại đầu phút làm mất chữ này).
+    // Giữ chữ đang dở trong ô Thêm nhanh khi vẽ lại trang (trước đây lần vẽ lại đầu mỗi phút làm mất chữ này).
     const quick = $('#quick-input');
     const quickText = quick ? quick.value : '';
     view.innerHTML = fn();
@@ -1164,7 +1145,6 @@
     const root = $('#sheet-root');
     Voice.stop('switch');
     Voice.hideHint();
-    planAbort(); // đang chờ AI lập kế hoạch mà mở bảng khác: huỷ cuộc gọi
     clearTimeout(sheetTimer);
     root.innerHTML = `<div class="sheet-backdrop" data-action="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
     root.hidden = false;
@@ -1177,7 +1157,6 @@
     if (root.hidden) return;
     Voice.stop('close');
     Voice.hideHint();
-    planAbort();
     if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(null); }
     const ae = document.activeElement;
     if (ae && ae.blur) ae.blur();
@@ -2192,27 +2171,13 @@
   }
 
   /* ================= Cài đặt ================= */
-  function openSettings(focus) {
+  function openSettings() {
     const s = state.settings;
     const chips = (group, list, current) =>
       list.map(([v, l]) => `<button class="chip ${current === v ? 'on' : ''}" type="button" data-action="chip" data-group="${group}" data-value="${chipVal(v)}">${l}</button>`).join('');
     openSheet(`
       <div class="sheet-head"><span></span><h2>Cài đặt</h2><button class="text-btn strong" type="button" data-action="close-sheet">Xong</button></div>
       <div class="sheet-body">
-        <div class="set-title" id="set-ai">Trợ lý AI (Gemini)</div>
-        <div class="set-group">
-          <label class="set-row"><div><div class="t">Dùng AI khi có mạng</div><div class="d">Micro ghi âm ngay trong app, Gemini chép thành chữ; Trợ lý lập kế hoạch nhờ Gemini đề xuất theo ngữ cảnh</div></div>
-            <input class="switch" type="checkbox" data-setting="aiOn" ${s.aiOn !== false ? 'checked' : ''}></label>
-          <div class="set-row col"><div><div class="t">Khoá API Gemini</div><div class="d" id="ai-key-status">${esc(aiKeyStatus())}</div></div>
-            <div class="ai-key"><input id="ai-key" class="input sm" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="300" placeholder="${AI.hasKey() ? 'Dán khoá mới để thay' : 'Dán khoá vào đây'}" aria-label="Khoá API Gemini"><button class="btn sm" type="button" data-action="ai-key-save">Lưu</button></div></div>
-          <button class="set-row link" type="button" data-action="ai-key-test">${ICON.check} Kiểm tra khoá</button>
-          <div class="set-row col"><div><div class="t">Mô hình cho Trợ lý lập kế hoạch</div><div class="d">Chép lời giọng nói luôn dùng ${esc(C.AI_MODEL_LABELS[C.AI_STT_MODEL])} (giá thấp nhất)</div></div>
-            <div class="chips">${chips('ai-model', C.AI_MODELS.map((m) => [m, esc(C.AI_MODEL_LABELS[m])]), s.aiModel)}</div></div>
-          <a class="set-row link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">${ICON.arrowRight} Lấy khoá ở Google AI Studio</a>
-          ${AI.hasKey() ? AI_CLEAR_BTN() : ''}
-        </div>
-        <p class="set-note">Khoá chỉ lưu trên máy này: không nằm trong file sao lưu, không có trên GitHub. App chỉ gửi tới Google khi bạn chạm micro (gửi đoạn ghi âm) hoặc bấm “AI đề xuất” (gửi chữ trong ô, các việc và thói quen có giờ của ngày đó), và đặt store = false để Google không lưu cuộc gọi cho việc truy xuất lại. Theo điều khoản Gemini API: dự án đã bật thanh toán thì Google không dùng nội dung để cải thiện sản phẩm; dùng phần miễn phí thì có. Google tính tiền theo token (xem bảng giá trong Google AI Studio); 1 phút ghi âm ≈ 1.920 token. <span id="ai-usage">${esc(aiUsageText())}</span> Mất mạng hoặc tắt AI: micro dùng đọc chính tả của bàn phím, Trợ lý xếp bằng quy tắc trên máy.</p>
-
         <div class="set-title">Nhắc việc trong app</div>
         <div class="set-group">
           <label class="set-row"><div><div class="t">Âm thanh khi nhắc</div><div class="d">Chỉ kêu khi app đang mở trên màn hình</div></div>
@@ -2283,7 +2248,7 @@
             ? `<button class="set-row link" type="button" data-action="demo-exit">${ICON.close} Thoát dữ liệu mẫu, về dữ liệu của bạn</button>`
             : `<button class="set-row link" type="button" data-action="demo-enter">${ICON.bolt} Xem thử với dữ liệu mẫu</button>`}
         </div>
-        <p class="set-note">Dữ liệu mẫu điền sẵn việc, thói quen, buổi chạy/đạp xe, phiên tập trung và tổng kết của 2 tuần (riêng buổi tập: khoảng 3 tháng, để xem trang "Theo tháng") để bạn xem từng mục hoạt động thế nào. Chỉ nằm trong bộ nhớ tạm: không ghi đè, không xoá dữ liệu thật; bấm Thoát (hoặc tắt hẳn app rồi mở lại) là trở về dữ liệu của bạn.${AI.hasKey() ? ' Trợ lý AI vẫn dùng khoá Gemini thật của bạn (vẫn tính tiền).' : ''}</p>
+        <p class="set-note">Dữ liệu mẫu điền sẵn việc, thói quen, buổi chạy/đạp xe, phiên tập trung và tổng kết của 2 tuần (riêng buổi tập: khoảng 3 tháng, để xem trang "Theo tháng") để bạn xem từng mục hoạt động thế nào. Chỉ nằm trong bộ nhớ tạm: không ghi đè, không xoá dữ liệu thật; bấm Thoát (hoặc tắt hẳn app rồi mở lại) là trở về dữ liệu của bạn.</p>
 
         <div class="set-title">Dữ liệu</div>
         <div class="set-group">
@@ -2296,76 +2261,9 @@
         <div class="set-title">Vùng nguy hiểm</div>
         <div class="set-group"><button class="set-row link danger" type="button" data-action="wipe">${ICON.trash} Xoá toàn bộ dữ liệu</button></div>
 
-        <p class="set-note center">Hôm Nay ${APP_VERSION} · Dữ liệu nằm trên máy này; chỉ gửi tới Gemini khi bạn dùng Trợ lý AI.</p>
+        <p class="set-note center">Hôm Nay ${APP_VERSION} · Dữ liệu chỉ nằm trên máy này, không gửi đi đâu.</p>
       </div>`);
     refreshSettingsStatus();
-    if (focus === 'ai') {
-      const el = $('#set-ai');
-      if (el) el.scrollIntoView({ block: 'start' });
-    }
-  }
-
-  /* ---------- Trợ lý AI: khoá API ---------- */
-  const AI_CLEAR_BTN = () => `<button class="set-row link danger" type="button" data-action="ai-key-clear">${ICON.trash} Xoá khoá khỏi máy này</button>`;
-  // Số lần gọi và token của tháng này (đếm trên máy, theo con số Google trả về trong mỗi lần gọi).
-  function aiUsageText() {
-    const d = new Date();
-    const u = state.settings.aiUsage;
-    const use = u && u.month === `${d.getFullYear()}-${pad(d.getMonth() + 1)}` ? u : null;
-    return `Tháng này app đã gọi ${use ? `${use.calls} lần, ${use.tokens.toLocaleString('vi-VN')} token` : '0 lần'}.`;
-  }
-  function aiKeyStatus() {
-    if (!AI.hasKey()) return 'Chưa có khoá — micro dùng đọc chính tả của bàn phím, Trợ lý xếp bằng quy tắc trên máy.';
-    return `Đã lưu khoá …${AI.keyTail()} trên máy này${state.settings.aiOn === false ? ' (đang tắt AI)' : ''}.`;
-  }
-  function setAiStatus(text, cls) {
-    const el = $('#ai-key-status');
-    if (!el) return;
-    el.textContent = text;
-    el.className = `d${cls ? ` ${cls}` : ''}`;
-  }
-  async function aiKeySave() {
-    const inp = $('#ai-key');
-    const v = inp ? inp.value.replace(/\s+/g, '') : '';
-    if (!v) { toast('Chưa dán khoá vào ô.'); if (inp) inp.focus(); return; }
-    if (v.length < 20) { toast('Khoá có vẻ quá ngắn — hãy dán đủ khoá từ Google AI Studio.'); return; }
-    try { await AI.setKey(v); } catch (e) { toast('Không lưu được khoá trên máy.'); return; }
-    if (inp) {
-      inp.value = ''; inp.blur(); inp.placeholder = 'Dán khoá mới để thay';
-      const grp = inp.closest('.set-group');
-      if (grp && !grp.querySelector('[data-action="ai-key-clear"]')) grp.insertAdjacentHTML('beforeend', AI_CLEAR_BTN());
-    }
-    setAiStatus(aiKeyStatus());
-    toast('Đã lưu khoá. Đang kiểm tra…');
-    aiKeyTest();
-  }
-  let aiTesting = false;
-  async function aiKeyTest() {
-    if (!AI.hasKey()) { toast('Chưa có khoá để kiểm tra.'); return; }
-    if (aiTesting) return;
-    aiTesting = true;
-    setAiStatus(`Đang kiểm tra khoá với ${C.AI_MODEL_LABELS[state.settings.aiModel]}…`);
-    try {
-      await AI.ping();
-      setAiStatus(`Khoá …${AI.keyTail()} dùng được ✓ (${C.AI_MODEL_LABELS[state.settings.aiModel]} đã trả lời)`, 'ok');
-      toast('Khoá Gemini dùng được ✓');
-    } catch (e) {
-      // Đang đứng ngay trong Cài đặt › Trợ lý AI nên bỏ câu "… trong Cài đặt › Trợ lý AI".
-      const msg = ((e && e.ai && e.ai.msg) || String((e && e.message) || e))
-        .replace(' Kiểm tra lại khoá trong Cài đặt › Trợ lý AI.', ' Dán lại khoá ở ô bên dưới.')
-        .replace(' trong Cài đặt › Trợ lý AI.', ' bên dưới.');
-      setAiStatus(`Khoá …${AI.keyTail()}: ${msg}`, 'bad');
-      toast(msg, null, null, 8000);
-    } finally {
-      aiTesting = false;
-    }
-  }
-  async function aiKeyClear() {
-    const ok = await confirmBox('Xoá khoá API Gemini khỏi máy này? Micro sẽ quay về đọc chính tả của bàn phím, Trợ lý xếp bằng quy tắc trên máy.', 'Xoá khoá', true);
-    if (!ok) { openSettings('ai'); return; }
-    try { await AI.setKey(''); } catch (e) { /* vẫn mở lại cài đặt */ }
-    openSettings('ai');
-    toast('Đã xoá khoá khỏi máy');
   }
 
   async function refreshSettingsStatus() {
@@ -2745,9 +2643,8 @@
 
   async function wipeAll() {
     if (blockedInDemo()) return;
-    const ok = await confirmBox('Xoá toàn bộ việc, thói quen, ghi chú và khoá AI trên máy này? Không thể hoàn tác. Nên xuất file sao lưu trước.', 'Xoá hết', true);
+    const ok = await confirmBox('Xoá toàn bộ việc, thói quen và ghi chú trên máy này? Không thể hoàn tác. Nên xuất file sao lưu trước.', 'Xoá hết', true);
     if (!ok) return;
-    try { await AI.setKey(''); } catch (e) { /* vẫn xoá dữ liệu */ }
     state = C.defaultState();
     await flush();
     ensureTicker();
@@ -2769,113 +2666,8 @@
     if (dur) toastTimer = setTimeout(() => el.classList.remove('show'), dur);
   }
 
-  /* ================= Trợ lý AI Gemini (1.8.0) ================= */
-  // Gọi Gemini API bằng khoá API của chính bạn (dán trong Cài đặt › Trợ lý AI). Khoá chỉ lưu trên máy này,
-  // không vào file sao lưu, không có trên GitHub. Chỉ gửi đi khi bạn chạm micro (đoạn ghi âm) hoặc bấm
-  // "AI đề xuất" (chữ trong ô, các việc và thói quen có giờ của ngày đang lập kế hoạch).
-  const AI = (() => {
-    let key = '';
-    const online = () => navigator.onLine !== false;
-    const configured = () => !!key && state.settings.aiOn !== false;
-    const fail = (o) => Object.assign(new Error(o.msg), { ai: o });
-    const CANCEL = { kind: 'cancel', retry: false, msg: 'Đã huỷ.' };
-    async function load() {
-      try { key = String((await Store.getKey()) || '').trim(); } catch (e) { key = ''; }
-    }
-    async function setKey(v) {
-      key = String(v || '').replace(/\s+/g, '');
-      await Store.setKey(key);
-    }
-    function noteUsage(u) {
-      const d = new Date();
-      const month = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-      if (demo) demoAiUsage.push([month, u]);
-      state.settings.aiUsage = C.aiAddUsage(state.settings.aiUsage, month, u);
-      commit();
-      const el = $('#ai-usage');
-      if (el) el.textContent = aiUsageText();
-    }
-    // Một lần gọi, có hạn giờ; outer = tín hiệu huỷ từ người dùng.
-    async function once(body, ms, outer) {
-      const ctrl = new AbortController();
-      let timedOut = false;
-      const tm = setTimeout(() => { timedOut = true; ctrl.abort(); }, ms);
-      const onOuter = () => ctrl.abort();
-      if (outer) { if (outer.aborted) ctrl.abort(); else outer.addEventListener('abort', onOuter); }
-      const why = () => {
-        if (outer && outer.aborted) return fail(CANCEL);
-        if (timedOut) return fail({ kind: 'timeout', retry: false, msg: 'Google phản hồi quá lâu. Thử lại sau ít phút.' });
-        return null;
-      };
-      try {
-        let res;
-        try {
-          res = await fetch(C.AI_URL, {
-            method: 'POST',
-            // Chỉ 2 dòng này. Không gửi "Api-Revision": máy chủ Google không cho trình duyệt gửi dòng đó (bị chặn
-            // ngay từ bước hỏi trước), và từ 26/5/2026 khuôn kết quả mới ("steps") đã là mặc định nên không cần nữa.
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-            body: JSON.stringify(body),
-            signal: ctrl.signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
-          });
-        } catch (e) {
-          throw why() || fail(online()
-            ? { kind: 'net', retry: true, msg: 'Không kết nối được tới Google. Kiểm tra mạng rồi thử lại.' }
-            : { kind: 'offline', retry: false, msg: 'Đang không có mạng.' });
-        }
-        let data = null;
-        try { data = await res.json(); } catch (e) { const w = why(); if (w) throw w; data = null; }
-        if (!res.ok) throw fail(C.aiError(res.status, data));
-        // Google đã trả lời (kể cả câu trả lời bị chặn / bị cắt): ghi số token Google báo vào bộ đếm.
-        if (data) noteUsage(data.usage || data.usageMetadata);
-        const bad = C.aiOutcome(data);
-        if (bad) throw fail(bad);
-        return data;
-      } finally {
-        clearTimeout(tm);
-        if (outer) outer.removeEventListener('abort', onOuter);
-      }
-    }
-    // Gọi; lỗi tạm thời (mạng chập chờn, máy chủ bận, gọi dồn) thì tự thử lại 1 lần sau 1,5 giây.
-    async function call(body, ms, signal) {
-      if (!key) throw fail({ kind: 'nokey', retry: false, msg: 'Chưa có khoá API Gemini. Dán khoá trong Cài đặt › Trợ lý AI.' });
-      if (!online()) throw fail({ kind: 'offline', retry: false, msg: 'Đang không có mạng.' });
-      try {
-        return await once(body, ms, signal);
-      } catch (e) {
-        if (!(e.ai && e.ai.retry) || (signal && signal.aborted)) throw e;
-        await new Promise((r) => setTimeout(r, 1500));
-        if (signal && signal.aborted) throw fail(CANCEL);
-        return once(body, ms, signal);
-      }
-    }
-    async function transcribe(b64, context, signal) {
-      const data = await call(C.aiTranscribeBody(b64, context), 30000, signal);
-      return C.aiSttText(C.aiText(data));
-    }
-    async function plan(ctx, signal) {
-      const data = await call(C.aiPlanBody(ctx, state.settings.aiModel), 60000, signal);
-      const obj = C.aiJSON(C.aiText(data));
-      if (!obj || typeof obj !== 'object') {
-        throw fail({
-          kind: 'bad', retry: false,
-          msg: data && data.status === 'incomplete' ? 'Câu trả lời của AI bị cắt ngang. Thử lại, hoặc nói ngắn gọn hơn.' : 'AI trả lời không đúng khuôn. Thử lại nhé.',
-        });
-      }
-      return C.aiPlanItems(obj);
-    }
-    async function ping() {
-      const data = await call(C.aiPingBody(state.settings.aiModel), 20000);
-      return C.aiText(data);
-    }
-    return { load, setKey, configured, online, hasKey: () => !!key, keyTail: () => key.slice(-4), transcribe, plan, ping };
-  })();
-
-  /* ================= Nhập bằng giọng nói (1.7.0, thêm ghi âm trong app ở 1.8.0) ================= */
-  // Chạm nút micro cạnh ô chữ. App tự chọn 1 trong 3 cách:
-  //  • 'ai' (1.8.0) — đã có khoá Gemini, đang có mạng: app tự ghi âm (getUserMedia + Web Audio), tự dừng khi
-  //    bạn nói xong (im khoảng 1,8 giây) hoặc khi chạm lại micro, rồi gửi đoạn ghi âm (WAV 16 kHz) cho Gemini
-  //    chép thành chữ tiếng Việt có dấu câu. Không mở được micro → chuyển sang phím micro của bàn phím.
+  /* ================= Nhập bằng giọng nói (1.7.0) ================= */
+  // Chạm nút micro cạnh ô chữ. App tự chọn 1 trong 2 cách:
   //  • 'keyboard' — app mở từ màn hình chính (standalone), hoặc trình duyệt không có nhận dạng giọng nói:
   //    WebKit chưa cho Web Speech API chạy trong web app thêm vào màn hình chính (WebKit bug 225298), nên app
   //    đặt con trỏ vào ô chữ, mở bàn phím và chỉ phím micro của bàn phím iPhone (Đọc chính tả, có tiếng Việt).
@@ -2890,28 +2682,14 @@
     const SILENCE = 2500;     // đã có chữ, im lặng → chốt
     const MAX_MS = 30000;
     const END_WAIT = 1500;
-    const REC_MAX = 60000;    // ghi âm trong app: tối đa 60 giây mỗi lần
-    const OPEN_WAIT = 20000;  // chờ mở micro (iPhone có thể đang hỏi quyền)
-    const QUIET = new Set(['close', 'hidden', 'detached', 'switch', 'cancel']);
+    const QUIET = new Set(['close', 'hidden', 'detached', 'switch']);
     let broken = false; // nhận dạng của trình duyệt đã lỗi trong lần mở app này → dùng phím micro của bàn phím
-    let micBlocked = false; // ghi âm trong app không dùng được trong lần mở app này → dùng phím micro của bàn phím
     let s = null;       // phiên đang nghe
     let hintTimer = 0;
     let kbTarget = null; // ô chữ đang được chỉ phím micro của bàn phím
 
     const isStandalone = () => navigator.standalone === true || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
-      && !!(window.AudioContext || window.webkitAudioContext) && window.isSecureContext !== false;
-    const mode = () => {
-      if (AI.configured() && AI.online() && canRecord() && !micBlocked) return 'ai';
-      return getSR() && !broken && !isStandalone() ? 'speech' : 'keyboard';
-    };
-    // Tên ô đang nhập, gửi kèm cho Gemini để chép lời sát ngữ cảnh hơn.
-    const FIELD_LABELS = {
-      'quick-input': 'tên một việc cần làm', 'f-title': 'tên việc cần làm', 'f-note': 'ghi chú của việc',
-      'f-habit': 'tên thói quen', 'w-note': 'ghi chú buổi tập', 'review-note': 'ghi chú tổng kết ngày',
-      'plan-text': 'các việc muốn làm trong ngày và mong muốn sắp xếp',
-    };
+    const mode = () => (getSR() && !broken && !isStandalone() ? 'speech' : 'keyboard');
 
     /* --- Bong bóng hướng dẫn / trạng thái, nằm ngay trên bàn phím --- */
     function hint(html, cls) {
@@ -2929,13 +2707,13 @@
       if (delay) hintTimer = setTimeout(go, delay); else go();
     }
     // Cách 1: phím micro của bàn phím iPhone.
-    function keyboard(t, why) {
+    function keyboard(t) {
       if (!t || !t.isConnected) return;
       kbTarget = t;
       t.focus();
       const n = t.value.length;
       try { t.setSelectionRange(n, n); } catch (e) { /* ô không hỗ trợ chọn chữ */ }
-      hint(`<b>${why === 'offline' ? 'Đang không có mạng — dùng phím micro 🎤 trên bàn phím' : 'Chạm phím micro 🎤 trên bàn phím rồi nói'}</b>
+      hint(`<b>Chạm phím micro 🎤 trên bàn phím rồi nói</b>
         <span>Phím micro ở góc dưới bên phải bàn phím. Không thấy phím: vào Cài đặt › Cài đặt chung › Bàn phím, bật Đọc chính tả.
         Muốn nhận tiếng Việt thì để bàn phím ở Tiếng Việt (chuyển bằng phím quả địa cầu).</span>`, 'kb');
       const first = t.value;
@@ -2950,21 +2728,14 @@
       hintTimer = setTimeout(() => hideHint(), 20000);
     }
 
-    // on: false | true (đang nghe) | 'busy' (đang chờ Gemini chép lời)
     function setBtn(me, on) {
       const b = me.btn && me.btn.isConnected ? me.btn : $(`.mic[data-target="${me.target.id}"]`);
       if (!b) return;
-      b.classList.toggle('rec', on === true);
-      b.classList.toggle('busy', on === 'busy');
+      b.classList.toggle('rec', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       // Giữ lại tên gốc của nút (vd. "Nói tên việc cần thêm") để trả lại khi dừng.
       if (!b.dataset.label) b.dataset.label = b.getAttribute('aria-label') || 'Nhập bằng giọng nói';
-      b.setAttribute('aria-label', on === 'busy' ? 'Huỷ chuyển giọng nói thành chữ' : on ? 'Dừng nghe' : b.dataset.label);
-    }
-    function sessionBase(t) {
-      const base = t.value.replace(/\s+$/, '');
-      const comma = t.dataset.join === 'comma';
-      return { base, sep: base ? (comma && !/[,.;:!?]$/.test(base) ? ', ' : ' ') : '' };
+      b.setAttribute('aria-label', on ? 'Dừng nghe' : b.dataset.label);
     }
     function idle(me, ms) {
       clearTimeout(me.t.idle);
@@ -2990,12 +2761,15 @@
         stop(same ? 'user' : 'switch');
         if (same) return;
       }
-      const m = mode();
-      if (m === 'ai') { startAi(t, btn); return; }
-      if (m === 'keyboard') { keyboard(t, AI.configured() && !AI.online() ? 'offline' : null); return; }
+      if (mode() === 'keyboard') { keyboard(t); return; }
       let rec;
       try { rec = new (getSR())(); } catch (e) { broken = true; keyboard(t); return; }
-      const me = Object.assign({ rec, target: t, btn, started: false, got: false, err: null, reason: null, t: {} }, sessionBase(t));
+      const base = t.value.replace(/\s+$/, '');
+      const comma = t.dataset.join === 'comma';
+      const me = {
+        rec, target: t, btn, base, started: false, got: false, err: null, reason: null, t: {},
+        sep: base ? (comma && !/[,.;:!?]$/.test(base) ? ', ' : ' ') : '',
+      };
       s = me;
       rec.lang = 'vi-VN';
       rec.interimResults = true;
@@ -3029,7 +2803,6 @@
     function stop(reason) {
       const me = s;
       if (!me) return;
-      if (me.kind === 'ai') { stopAi(me, reason); return; }
       if (!me.reason) me.reason = reason;
       const soft = reason === 'user' || reason === 'silence' || reason === 'max';
       try { if (soft) me.rec.stop(); else me.rec.abort(); } catch (e) { /* đã dừng */ }
@@ -3088,243 +2861,6 @@
       return undefined;
     }
 
-    /* --- Cách 3 (1.8.0): app tự ghi âm, Gemini chép lời --- */
-    // Các bước của một phiên: 'open' (đang mở micro / chờ bạn cho phép) → 'rec' (đang ghi) → 'ai' (chờ Gemini).
-    async function startAi(t, btn) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      let ctx;
-      // Tạo và "đánh thức" AudioContext ngay trong lần chạm (iOS chỉ cho phát/thu âm thanh khi người dùng chạm).
-      try {
-        ctx = new AC();
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      } catch (e) { micBlocked = true; keyboard(t); return; }
-      const me = Object.assign({
-        kind: 'ai', target: t, btn, phase: 'open', reason: null, err: null, aiErr: null, t: {}, ctx,
-        chunks: [], loud: [], vad: C.makeVad(), dur: 0, level: 0, got: false,
-        label: FIELD_LABELS[t.id] || t.getAttribute('placeholder') || '',
-      }, sessionBase(t));
-      s = me;
-      setBtn(me, true);
-      hint('<b>Đang mở micro…</b><span>Nếu iPhone hỏi quyền dùng micro, hãy chọn Cho phép.</span>', 'rec');
-      me.t.open = setTimeout(() => { if (s === me && me.phase === 'open') { me.err = 'open-timeout'; endAi(me); } }, OPEN_WAIT);
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      } catch (e) {
-        if (s !== me) return;
-        me.err = (e && e.name) || 'mic-error';
-        endAi(me);
-        return;
-      }
-      // Đã huỷ trong lúc chờ quyền, hoặc bạn đã rời app: tắt micro ngay.
-      if (s !== me || document.visibilityState === 'hidden') {
-        stream.getTracks().forEach((k) => k.stop());
-        if (s === me) { me.reason = 'hidden'; endAi(me); }
-        return;
-      }
-      clearTimeout(me.t.open);
-      me.stream = stream;
-      try {
-        me.rate = ctx.sampleRate;
-        me.src = ctx.createMediaStreamSource(stream);
-        me.node = ctx.createScriptProcessor(4096, 1, 1);
-        me.node.onaudioprocess = (ev) => onAudio(me, ev);
-        me.src.connect(me.node);
-        me.node.connect(ctx.destination); // Safari chỉ chạy onaudioprocess khi nút được nối ra loa (phát ra im lặng)
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      } catch (e) {
-        me.err = 'graph';
-        endAi(me);
-        return;
-      }
-      me.phase = 'rec';
-      stream.getAudioTracks().forEach((tr) => {
-        tr.onended = () => {
-          if (s !== me || me.phase !== 'rec') return;
-          if (me.vad.heard) stop('user'); else { me.err = 'track-ended'; endAi(me); }
-        };
-      });
-      recHint(me);
-      me.t.ui = setInterval(() => recHint(me), 250);
-      me.t.max = setTimeout(() => { if (s === me && me.phase === 'rec') stop('max'); }, REC_MAX);
-      // Micro đã mở mà 3 giây không có chút âm thanh nào chảy vào: coi là micro hỏng trong lần mở app này.
-      me.t.watch = setTimeout(() => { if (s === me && me.phase === 'rec' && !me.chunks.length) { me.err = 'no-audio'; endAi(me); } }, 3000);
-    }
-    function onAudio(me, ev) {
-      if (s !== me || me.phase !== 'rec') return;
-      const d = new Float32Array(ev.inputBuffer.getChannelData(0));
-      me.chunks.push(d);
-      const ms = (d.length / me.rate) * 1000;
-      me.dur += ms / 1000;
-      me.level = C.rmsOf(d);
-      const what = me.vad.push(me.level, ms);
-      me.loud.push(me.vad.loud);
-      if (what === 'end') stop('silence');
-      else if (what === 'nospeech') stop('nospeech');
-    }
-    function recHint(me) {
-      if (s !== me || me.phase !== 'rec') return;
-      const el = $('#voice-hint');
-      if (!el) return;
-      if (!el.classList.contains('rec-ai')) {
-        hint(`<b>🎙️ Đang nghe <span class="vh-time">0:00</span></b>
-          <span>Nói tiếng Việt. Nói xong im lặng khoảng 2 giây là app tự dừng, hoặc chạm lại nút micro. Chạm × để huỷ.</span>
-          <i class="vh-level" aria-hidden="true"><i></i></i>`, 'rec rec-ai');
-      }
-      const sec = Math.floor(me.dur);
-      const tm = el.querySelector('.vh-time');
-      if (tm) tm.textContent = `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
-      const bar = el.querySelector('.vh-level > i');
-      if (bar) bar.style.width = `${Math.round(Math.sqrt(Math.min(1, me.level / 0.25)) * 100)}%`;
-    }
-    function closeMic(me) {
-      try { if (me.node) { me.node.onaudioprocess = null; me.node.disconnect(); } } catch (e) { /* đã ngắt */ }
-      try { if (me.src) me.src.disconnect(); } catch (e) { /* đã ngắt */ }
-      if (me.stream) me.stream.getTracks().forEach((k) => { k.onended = null; try { k.stop(); } catch (e) { /* đã tắt */ } });
-      if (me.ctx && me.ctx.state !== 'closed') { try { me.ctx.close().catch(() => {}); } catch (e) { /* đã đóng */ } }
-      me.node = null; me.src = null; me.stream = null; me.ctx = null;
-    }
-    // Ghép các đoạn đã ghi, cắt bớt im lặng ở đầu và cuối (chừa 0,5 giây trước và 0,6 giây sau tiếng nói),
-    // hạ về 16 kHz, khuếch đại nếu nói nhỏ, đóng gói WAV rồi mã hoá base64 để gửi.
-    function buildAudio(me) {
-      let a = 0, b = me.chunks.length - 1;
-      const first = me.loud.indexOf(true), last = me.loud.lastIndexOf(true);
-      if (first >= 0 && me.chunks.length) {
-        const per = me.chunks[0].length / me.rate;
-        a = Math.max(0, first - Math.ceil(0.5 / per));
-        b = Math.min(me.chunks.length - 1, last + Math.ceil(0.6 / per));
-      }
-      const parts = me.chunks.slice(a, b + 1);
-      const all = new Float32Array(parts.reduce((x, c) => x + c.length, 0));
-      let o = 0;
-      for (const c of parts) { all.set(c, o); o += c.length; }
-      me.chunks = [];
-      // Máy thu ở tần số thấp hơn 16 kHz thì giữ nguyên tần số đó (ghi đúng vào đầu file WAV).
-      const outRate = me.rate > C.AI_STT_RATE ? C.AI_STT_RATE : Math.round(me.rate);
-      const wav = C.encodeWav(C.normalizeAudio(C.downsample(all, me.rate, outRate)), outRate);
-      return new Promise((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
-        fr.onerror = () => reject(fr.error || new Error('read'));
-        fr.readAsDataURL(new Blob([wav], { type: 'audio/wav' }));
-      });
-    }
-    async function transcribeAi(me) {
-      me.phase = 'ai';
-      clearInterval(me.t.ui);
-      clearTimeout(me.t.max);
-      clearTimeout(me.t.watch);
-      closeMic(me);
-      if (!me.audio) {
-        if (me.dur < 0.5) { me.err = 'short'; endAi(me); return; }
-        if (!me.vad.heard && me.vad.peak < 0.004) { me.err = 'silent'; endAi(me); return; }
-        try { me.audio = await buildAudio(me); } catch (e) { me.err = 'encode'; }
-        if (s !== me) return;
-        if (!me.audio) { me.err = me.err || 'encode'; endAi(me); return; }
-      }
-      setBtn(me, 'busy');
-      hint('<b>✨ Đang chuyển giọng nói thành chữ…</b><span>Gemini đang chép lời. Chạm × để huỷ.</span>', 'rec busy');
-      me.ctrl = new AbortController();
-      try {
-        const text = await AI.transcribe(me.audio, me.label, me.ctrl.signal);
-        if (s !== me) return;
-        if (!me.target.isConnected) { me.reason = 'detached'; endAi(me); return; }
-        if (!text) { me.err = 'empty'; endAi(me); return; }
-        Object.assign(me, sessionBase(me.target)); // bạn có thể đã gõ thêm trong lúc chờ
-        write(me, text);
-        me.got = true;
-        endAi(me);
-        if (me.target.id === 'plan-text') planAfterVoice();
-      } catch (e) {
-        if (s !== me) return;
-        me.aiErr = e.ai || { kind: 'bad', msg: String((e && e.message) || e) };
-        endAi(me);
-      }
-    }
-    function stopAi(me, reason) {
-      if (!me.reason) me.reason = reason;
-      if (me.phase === 'open') {
-        if (reason === 'hidden') return; // bảng hỏi quyền micro của iOS có thể che app; chờ kết quả
-        endAi(me);
-      } else if (me.phase === 'rec') {
-        if (reason === 'user' || reason === 'silence' || reason === 'max' || reason === 'nospeech') transcribeAi(me);
-        else endAi(me);
-      } else if (me.phase === 'ai') {
-        if (reason === 'hidden') { me.reason = null; return; } // rời app một lúc: vẫn chờ kết quả
-        if (me.ctrl) me.ctrl.abort();
-        endAi(me);
-      }
-    }
-    function endAi(me) {
-      if (s === me) s = null;
-      clearTimeout(me.t.open);
-      clearTimeout(me.t.max);
-      clearTimeout(me.t.watch);
-      clearInterval(me.t.ui);
-      closeMic(me);
-      setBtn(me, false);
-      hideHint();
-      reportAi(me);
-    }
-    function retryAi(old) {
-      if (s) stop('switch');
-      // Trang có thể đã vẽ lại từ lúc báo lỗi: tìm lại ô cùng tên.
-      const tgt = old.target.isConnected ? old.target : (old.target.id && document.getElementById(old.target.id)) || null;
-      if (!tgt || tgt.tagName !== old.target.tagName || !old.audio) return;
-      const me = Object.assign({}, old, { target: tgt, btn: null, phase: 'ai', reason: null, err: null, aiErr: null, t: {}, ctrl: null, got: false }, sessionBase(tgt));
-      s = me;
-      transcribeAi(me);
-    }
-    function reportAi(me) {
-      if (QUIET.has(me.reason)) return undefined; // huỷ, đóng bảng, rời app, đổi sang ô khác: không cần báo
-      const tgt = me.target;
-      const kb = (msg) => toast(msg, tgt.isConnected ? 'Dùng bàn phím' : null, () => keyboard(tgt), 9000);
-      const toKb = (msg) => { micBlocked = true; kb(msg); };
-      switch (me.err) {
-        case null:
-        case undefined:
-          break;
-        case 'NotAllowedError':
-        case 'SecurityError':
-          return toKb('App chưa được phép dùng micro. Lần sau iPhone hỏi quyền micro, hãy chọn Cho phép. Tạm thời dùng phím micro trên bàn phím.');
-        case 'NotFoundError':
-        case 'OverconstrainedError':
-          return toKb('Không tìm thấy micro. Dùng phím micro trên bàn phím.');
-        case 'NotReadableError':
-        case 'AbortError':
-          return kb('Micro đang bận (có thể đang gọi điện hoặc app khác đang dùng micro). Thử lại sau.');
-        case 'open-timeout':
-          return kb('Chờ quá lâu mà chưa mở được micro.');
-        case 'graph':
-        case 'no-audio':
-          return toKb('Micro không đưa được âm thanh vào app. Dùng phím micro trên bàn phím; nếu lần sau vẫn bị, hãy tắt hẳn app rồi mở lại.');
-        case 'track-ended':
-          return kb('Micro bị ngắt giữa chừng (có thể do cuộc gọi hoặc app khác).');
-        case 'short':
-          return toast('Ghi âm quá ngắn. Chạm micro, nói, rồi để app tự dừng hoặc chạm lại để dừng.');
-        case 'silent':
-          return toast('Không nghe thấy tiếng nói. Kiểm tra micro rồi chạm micro nói lại.');
-        case 'empty':
-          return toast('Không nghe rõ lời nói. Chạm micro và nói lại, rõ hơn một chút.');
-        case 'encode':
-          return kb('Không xử lý được đoạn ghi âm.');
-        default:
-          return kb(`Không ghi âm được (${me.err}).`);
-      }
-      if (me.aiErr) {
-        const k = me.aiErr.kind;
-        if (k === 'cancel') return undefined;
-        if (k === 'key' || k === 'perm' || k === 'billing' || k === 'model' || k === 'nokey') {
-          return toast(me.aiErr.msg, 'Cài đặt', () => openSettings('ai'), 12000);
-        }
-        if (k === 'blocked' || k === 'quota') return kb(me.aiErr.msg);
-        if (me.audio && tgt.isConnected) return toast(me.aiErr.msg, 'Thử lại', () => retryAi(me), 12000);
-        return kb(me.aiErr.msg);
-      }
-      if (me.reason === 'max' && me.got) toast('Đã ghi đủ 60 giây và chuyển thành chữ. Chạm micro để nói tiếp.');
-      return undefined;
-    }
-
     return {
       start,
       stop,
@@ -3333,31 +2869,20 @@
       active: () => !!s,
       // Ô đang nhận lời nói bị vẽ lại / đóng mất → dừng nghe.
       check() {
-        if (s && !s.target.isConnected) {
-          // Đang chờ Gemini chép lời mà trang được vẽ lại: chuyển sang ô mới cùng tên để chữ không bị mất.
-          const again = s.kind === 'ai' && s.phase === 'ai' && s.target.id ? document.getElementById(s.target.id) : null;
-          if (again && again.tagName === s.target.tagName) { s.target = again; s.btn = null; setBtn(s, 'busy'); } else stop('detached');
-        }
+        if (s && !s.target.isConnected) stop('detached');
         if (kbTarget && !kbTarget.isConnected) { kbTarget = null; hideHint(); }
       },
-      _debug: () => (s ? { kind: s.kind || 'speech', phase: s.phase, reason: s.reason, got: s.got, err: s.err, target: s.target.id, dur: s.dur, heard: s.vad ? s.vad.heard : undefined } : null),
+      _debug: () => (s ? { reason: s.reason, got: s.got, err: s.err, target: s.target.id } : null),
     };
   })();
 
   /* ================= Trợ lý lập kế hoạch (1.7.0) ================= */
   // Nói (hoặc gõ) các việc trong ngày → core.js tách từng việc, đọc giờ, thời lượng, mức ưu tiên, buổi →
   // xếp việc chưa có giờ vào chỗ trống (né các việc đã có trong ngày) → xem trước → "Tạo N việc".
-  // Xem trước tức thì bằng quy tắc chạy trên máy (không gửi gì). Từ 1.8.0: bấm "AI đề xuất" (hoặc nói bằng
-  // micro khi đã có khoá Gemini) → Gemini lập kế hoạch theo ngữ cảnh: tách việc, gợi ý thêm việc khi bạn nhờ,
-  // xếp giờ né các việc đã có. Kết quả của AI vẫn được app soát lại: trùng giờ, giờ đã qua đều được ghi chú.
+  // Chạy hoàn toàn trên máy bằng quy tắc, không phải mô hình AI trên mạng; chữ không gửi đi đâu.
   const PLAN_EXAMPLE = '8 giờ họp nhóm 1 tiếng sau đó viết báo cáo 2 tiếng 11 giờ 30 ăn trưa chiều 3 giờ gọi điện cho khách hàng 5 giờ chạy bộ 45 phút tối đọc sách 30 phút';
-  let plan = null; // { date, dayManual, text, items, skip:Set, flip:Set, ai: null | { status, text, date, items, advice, err, ctrl } }
+  let plan = null; // { date, dayManual, text, items, skip:Set, flip:Set }
   let planTimer = 0;
-  // Kết quả AI chỉ dùng khi khớp đúng chữ và ngày đang chọn (sửa chữ / đổi ngày thì quay về xem trước bằng quy tắc).
-  const planAiFresh = () => !!(plan && plan.ai && plan.ai.text === plan.text && plan.ai.date === plan.date);
-  function planAbort() {
-    if (plan && plan.ai && plan.ai.ctrl) plan.ai.ctrl.abort();
-  }
 
   function planDays() {
     const t0 = todayStr(), t1 = addDays(t0, 1);
@@ -3368,9 +2893,7 @@
   function openPlanner() {
     const t0 = todayStr();
     draft = null;
-    planAbort();
-    plan = { date: ui.date >= t0 ? ui.date : t0, dayManual: false, text: '', items: [], skip: new Set(), flip: new Set(), ai: null };
-    const ai = AI.configured();
+    plan = { date: ui.date >= t0 ? ui.date : t0, dayManual: false, text: '', items: [], skip: new Set(), flip: new Set() };
     openSheet(`
       <div class="sheet-head">
         <button class="text-btn" type="button" data-action="close-sheet">Huỷ</button>
@@ -3378,21 +2901,13 @@
         <span></span>
       </div>
       <div class="sheet-body">
-        <p class="plan-intro">${ai
-          ? 'Nói hoặc gõ việc muốn làm và mong muốn của bạn, ví dụ “mai ôn thi toán và chạy bộ, sắp xếp giúp tôi”. Bấm <b>AI đề xuất</b> để Gemini lập kế hoạch theo ngữ cảnh; nói bằng micro thì AI tự lập luôn.'
-          : 'Nói hoặc gõ các việc muốn làm. App tự tách từng việc, đọc giờ, thời lượng, mức Gấp / Quan trọng, rồi xếp việc chưa có giờ vào chỗ trống trong ngày.'}</p>
+        <p class="plan-intro">Nói hoặc gõ các việc muốn làm. App tự tách từng việc, đọc giờ, thời lượng, mức Gấp / Quan trọng, rồi xếp việc chưa có giờ vào chỗ trống trong ngày.</p>
         <div class="chips" id="plan-days" role="group" aria-label="Lập kế hoạch cho ngày"></div>
         ${vfield(`<textarea id="plan-text" class="input" data-input="plan-text" data-join="comma" rows="4" maxlength="4000" placeholder="Ví dụ: 8 giờ họp nhóm 1 tiếng, sau đó viết báo cáo 2 tiếng, chiều 3 giờ gọi điện cho khách hàng, tối chạy bộ 45 phút"></textarea>`, 'plan-text', true)}
-        <div class="plan-tools">
-          <button class="text-btn sm" type="button" data-action="plan-example">Điền câu ví dụ</button>
-          <span class="plan-count" id="plan-count"></span>
-          ${ai ? `<button class="btn sm ai-btn" type="button" id="plan-ai" data-action="plan-ai" disabled>${ICON.sparkle} AI đề xuất</button>` : ''}
-        </div>
+        <div class="plan-tools"><button class="text-btn sm" type="button" data-action="plan-example">Điền câu ví dụ</button><span class="plan-count" id="plan-count"></span></div>
         <div id="plan-out" class="plan-out" aria-live="polite"></div>
         <button class="btn block primary" type="button" id="plan-create" data-action="plan-create" disabled>Tạo việc</button>
-        <p class="set-note">${ai
-          ? 'Xem trước ngay bên trên là app tự xếp bằng quy tắc trên máy, không gửi gì. Khi bạn bấm “AI đề xuất” hoặc nói bằng micro, chữ trong ô cùng các việc và thói quen có giờ của ngày này được gửi tới Gemini (Google) bằng khoá của bạn. Việc AI tự thêm có nhãn “AI gợi ý thêm”; app vẫn soát lại trùng giờ và giờ đã qua. Tạo xong vẫn sửa từng việc như bình thường.'
-          : 'Chạy ngay trên máy bằng quy tắc đọc câu tiếng Việt, không gửi chữ của bạn đi đâu. Thời lượng ghi “ước tính” là app tự đoán vì bạn không nói; giờ ghi “đoán” thì chạm vào để đổi sáng ↔ chiều. Muốn AI đề xuất theo ngữ cảnh: dán khoá Gemini trong Cài đặt › Trợ lý AI.'}</p>
+        <p class="set-note">Chạy ngay trên máy bằng quy tắc đọc câu tiếng Việt, không gửi chữ của bạn đi đâu. Thời lượng ghi “ước tính” là app tự đoán vì bạn không nói; giờ ghi “đoán” thì chạm vào để đổi sáng ↔ chiều. Tạo xong vẫn sửa từng việc như bình thường.</p>
       </div>`);
     planRefresh();
   }
@@ -3413,15 +2928,12 @@
     const date = plan.date;
     ensureRange(date, date);
     const busy = tasksOn(date).filter((t) => t.start).map((t) => ({ s: toMin(t.start), e: Math.min(1440, toMin(t.start) + (t.duration || 30)), title: t.title }));
-    // Có kết quả AI khớp chữ và ngày → dùng danh sách của AI (vẫn soát trùng giờ / giờ đã qua như bên dưới).
-    const useAi = planAiFresh() && plan.ai.status === 'done';
-    if (useAi) parsed = { items: plan.ai.items.map((it) => Object.assign({}, it, { notes: [] })), date: null };
     // Khoá nhận diện từng việc (tên + lần xuất hiện) để "bỏ" / "đổi sáng-chiều" vẫn giữ khi nói thêm chữ.
     const seen = {};
     parsed.items.forEach((it) => {
       const k = it.title.toLocaleLowerCase('vi');
       seen[k] = (seen[k] || 0) + 1;
-      it.key = `${useAi ? 'ai:' : ''}${k}#${seen[k]}`;
+      it.key = `${k}#${seen[k]}`;
     });
     const items = parsed.items
       .filter((it) => !plan.skip.has(it.key))
@@ -3444,14 +2956,12 @@
         : `<span class="pr-time">${fromMin(it.start)}</span>`;
     const tags = [
       `<span>${esc(fmtDur(it.duration))}${it.durGuess ? ' <i class="tag">ước tính</i>' : ''}</span>`,
-      it.start == null ? '' : it.auto ? '<i class="tag auto">tự xếp</i>' : it.ai ? '<i class="tag ai">AI xếp giờ</i>' : '<i class="tag said">giờ bạn nói</i>',
-      it.suggested ? '<i class="tag ai">AI gợi ý thêm</i>' : '',
+      it.start == null ? '' : it.auto ? '<i class="tag auto">tự xếp</i>' : '<i class="tag said">giờ bạn nói</i>',
       it.priority !== 3 ? `<i class="tag pri p${it.priority}">${esc(PRIO[it.priority])}</i>` : '',
     ].join('');
-    return `<div class="plan-row${it.notes.length ? ' warn' : ''}${it.suggested ? ' sug' : ''}">
+    return `<div class="plan-row${it.notes.length ? ' warn' : ''}">
       ${time}
       <div class="pr-main"><div class="pr-title">${esc(it.title)}</div><div class="pr-meta">${tags}</div>
-        ${it.reason ? `<div class="pr-why">${esc(it.reason)}</div>` : ''}
         ${it.notes.length ? `<div class="pr-note">${ICON.alert}<span>${esc(it.notes.join(' · '))}</span></div>` : ''}</div>
       <button class="icon-btn sm" type="button" data-action="plan-remove" data-i="${i}" aria-label="Bỏ “${esc(it.title)}”">${ICON.close}</button>
     </div>`;
@@ -3463,38 +2973,15 @@
     $('#plan-days').innerHTML = planDays().map(([d, l]) => `<button class="chip ${plan.date === d ? 'on' : ''}" type="button" data-action="plan-day" data-value="${d}" aria-pressed="${plan.date === d}">${esc(l)}</button>`).join('');
     const n = plan.items.length;
     const out = $('#plan-out');
-    const job = planAiFresh() ? plan.ai : null;
-    const rows = plan.items.map((it) => planRowHTML(it, plan.items.indexOf(it))).join('');
-    let head = '';
-    if (job && job.status === 'done') {
-      head = `<div class="plan-ai-head">${ICON.sparkle}<div><b>Gemini đề xuất</b>${job.advice ? `<span>${esc(job.advice)}</span>` : ''}</div>
-        <button class="text-btn sm wide" type="button" data-action="plan-ai-undo">Bỏ, dùng cách xếp trên máy</button></div>`;
-    } else if (job && job.status === 'error') {
-      head = `<div class="plan-ai-head err">${ICON.alert}<div><b>AI chưa lập được kế hoạch</b><span>${esc(job.err.msg)}</span></div>
-        <button class="text-btn sm" type="button" data-action="plan-ai">Thử lại</button></div>
-        <div class="plan-sub">Tạm xếp bằng quy tắc trên máy:</div>`;
-    } else if (plan.ai && plan.ai.status === 'done' && !job && plan.text.trim()) {
-      head = '<div class="plan-sub">Bạn đã sửa chữ hoặc đổi ngày — đang xem cách xếp trên máy. Bấm “AI đề xuất” để AI lập lại.</div>';
-    }
-    if (job && job.status === 'loading') {
-      out.innerHTML = `<div class="plan-ai-head loading"><span class="spin" aria-hidden="true"></span><div><b>Gemini đang lập kế hoạch…</b><span>Thường mất vài giây.</span></div>
-        <button class="text-btn sm" type="button" data-action="plan-ai-cancel">Huỷ</button></div>`;
-    } else if (!plan.text.trim()) out.innerHTML = '<div class="plan-empty">Các việc app nhận ra sẽ hiện ở đây.</div>';
-    else if (!n) {
-      const empty = job && job.status === 'done'
-        ? (plan.hidden ? 'Bạn đã bỏ hết các việc AI đề xuất.' : 'AI không đề xuất việc nào cho yêu cầu này.')
-        : plan.hidden ? 'Bạn đã bỏ hết các việc.' : 'Chưa nhận ra việc nào. Thử nói rõ hơn, ví dụ: “9 giờ họp nhóm, sau đó viết báo cáo 2 tiếng”.';
-      out.innerHTML = `${head}<div class="plan-empty">${empty}</div>`;
-    } else out.innerHTML = head + rows;
+    if (!plan.text.trim()) out.innerHTML = '<div class="plan-empty">Các việc app nhận ra sẽ hiện ở đây.</div>';
+    else if (!n) out.innerHTML = `<div class="plan-empty">${plan.hidden ? 'Bạn đã bỏ hết các việc.' : 'Chưa nhận ra việc nào. Thử nói rõ hơn, ví dụ: “9 giờ họp nhóm, sau đó viết báo cáo 2 tiếng”.'}</div>`;
+    else out.innerHTML = plan.items.map((it) => planRowHTML(it, plan.items.indexOf(it))).join('');
     const unsched = plan.items.filter((it) => it.start == null).length;
-    $('#plan-count').textContent = n && !(job && job.status === 'loading') ? `${n} việc${unsched ? ` · ${unsched} chưa có giờ` : ''}${plan.hidden ? ` · đã bỏ ${plan.hidden}` : ''}` : '';
-    const aiBtn = $('#plan-ai');
-    if (aiBtn) aiBtn.disabled = !plan.text.trim() || !!(job && job.status === 'loading');
+    $('#plan-count').textContent = n ? `${n} việc${unsched ? ` · ${unsched} chưa có giờ` : ''}${plan.hidden ? ` · đã bỏ ${plan.hidden}` : ''}` : '';
     const btn = $('#plan-create');
-    const loading = !!(job && job.status === 'loading');
-    btn.disabled = !n || loading;
+    btn.disabled = !n;
     const lab = planDays().find(([d]) => d === plan.date);
-    btn.textContent = n && !loading ? `Tạo ${n} việc cho ${lab ? lab[1].toLocaleLowerCase('vi') : fmtShort(plan.date)}` : 'Tạo việc';
+    btn.textContent = n ? `Tạo ${n} việc cho ${lab ? lab[1].toLocaleLowerCase('vi') : fmtShort(plan.date)}` : 'Tạo việc';
   }
   function planInput(v) {
     if (!plan) return;
@@ -3520,43 +3007,6 @@
     ta.value = PLAN_EXAMPLE;
     plan.text = PLAN_EXAMPLE;
     planRefresh();
-  }
-  // 1.8.0: nhờ Gemini lập kế hoạch theo ngữ cảnh.
-  async function planAi() {
-    if (!plan || !$('#plan-out')) return;
-    if (!AI.configured()) {
-      toast('Chưa bật Trợ lý AI. Dán khoá Gemini trong Cài đặt › Trợ lý AI.', 'Cài đặt', () => openSettings('ai'), 9000);
-      return;
-    }
-    clearTimeout(planTimer);
-    const ta = $('#plan-text');
-    if (ta) plan.text = ta.value.slice(0, 4000);
-    if (!plan.text.trim()) { toast('Nói hoặc gõ việc muốn làm trước đã.'); return; }
-    planAbort();
-    planCompute(); // nói "mai…" thì tự chuyển sang ngày mai trước khi hỏi AI
-    const date = plan.date, text = plan.text, t0 = todayStr();
-    const job = { status: 'loading', text, date, items: [], advice: '', err: null, ctrl: new AbortController() };
-    plan.ai = job;
-    planRefresh();
-    const ctx = C.aiPlanContext({
-      date, isToday: date === t0, nowMin: nowMin(),
-      dayStart: state.settings.morning, dayEnd: state.settings.evening,
-      tasks: sortDay(tasksOn(date)), habits: state.habits, text,
-    });
-    try {
-      const r = await AI.plan(ctx, job.ctrl.signal);
-      if (!plan || plan.ai !== job) return;
-      Object.assign(job, { status: 'done', items: r.items, advice: r.advice, ctrl: null });
-    } catch (e) {
-      if (!plan || plan.ai !== job) return;
-      const err = e.ai || { kind: 'bad', msg: String((e && e.message) || e) };
-      if (err.kind === 'cancel') plan.ai = null;
-      else Object.assign(job, { status: 'error', err, ctrl: null });
-    }
-    planRefresh();
-  }
-  function planAfterVoice() {
-    if (plan && AI.configured() && $('#plan-out') && plan.text.trim()) planAi();
   }
   function planCreate() {
     if (!plan) return;
@@ -3668,9 +3118,6 @@
         else if (group === 'focus-goal') { state.settings.focusGoal = val; commit(); if (ui.tab === 'today') render(); }
         else if (group === 'desk-night') { state.settings.deskNight = el.dataset.value === 'soft' ? 'soft' : 'dim'; commit(); if (deskOpen) renderDesk(); }
         else if (group === 'weekly-goal') { state.settings.weeklyGoal = val; commit(); }
-        else if (group === 'ai-model') {
-          if (C.AI_MODELS.includes(el.dataset.value)) { state.settings.aiModel = el.dataset.value; commit(); }
-        }
         else if (group === 'trend-metric') {
           ui.trend = TREND[el.dataset.value] ? el.dataset.value : 'who';
           const box = $('#mv-trend');
@@ -3728,19 +3175,13 @@
       case 'demo-enter': enterDemo(); break;
       case 'demo-exit': exitDemo(); break;
       case 'voice': Voice.start(document.getElementById(el.dataset.target), el); break;
-      case 'voice-hint-close': if (Voice.active()) Voice.stop('cancel'); Voice.hideHint(); break;
+      case 'voice-hint-close': if (Voice.active()) Voice.stop('user'); Voice.hideHint(); break;
       case 'open-planner': openPlanner(); break;
       case 'plan-day': planSetDay(el.dataset.value); break;
       case 'plan-remove': planRemove(Number(el.dataset.i)); break;
       case 'plan-flip': planFlip(Number(el.dataset.i)); break;
       case 'plan-example': planExample(); break;
       case 'plan-create': planCreate(); break;
-      case 'plan-ai': planAi(); break;
-      case 'plan-ai-cancel': planAbort(); break;
-      case 'plan-ai-undo': if (plan) { planAbort(); plan.ai = null; planRefresh(); } break;
-      case 'ai-key-save': aiKeySave(); break;
-      case 'ai-key-test': aiKeyTest(); break;
-      case 'ai-key-clear': aiKeyClear(); break;
       case 'habit-suggest':
         state.habits.push({ id: uid(), name: el.dataset.name, icon: el.dataset.icon, time: RE_TIME.test(el.dataset.time || '') ? el.dataset.time : null, kind: el.dataset.kind === 'exercise' ? 'exercise' : '', createdAt: Date.now() });
         commit();
@@ -3894,7 +3335,6 @@
       if (k === 'wakeLock') applyWakeLock().then(updateWakeStatus);
       if (k === 'calm') applyCalm();
       if (k === 'autoHideNav') showNav();
-      if (k === 'aiOn') setAiStatus(aiKeyStatus());
       if (deskOpen && (k === 'deskDim' || k === 'dimFrom' || k === 'dimTo')) renderDesk();
     }
   }
@@ -3926,7 +3366,6 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       if (e.target.id === 'f-title') { e.preventDefault(); saveTask(); }
       else if (e.target.id === 'f-habit') { e.preventDefault(); saveHabit(); }
-      else if (e.target.id === 'ai-key') { e.preventDefault(); aiKeySave(); }
       else if (e.target.dataset && e.target.dataset.wfield) { e.preventDefault(); saveWorkout(); }
     }
   });
@@ -4144,13 +3583,7 @@
     bannerQueue.length = 0;
     if (bannerItem) nextBanner();
     snoozed.clear();
-    const real = state.settings;
     state = C.sanitizeState(buildDemoState());
-    // Trợ lý AI vẫn dùng khoá thật khi xem thử: giữ đúng lựa chọn bật/tắt AI, mô hình và bộ đếm lượt gọi của bạn.
-    state.settings.aiOn = real.aiOn;
-    state.settings.aiModel = real.aiModel;
-    state.settings.aiUsage = real.aiUsage ? Object.assign({}, real.aiUsage) : null;
-    demoAiUsage.length = 0;
     ui.tab = 'today';
     ui.date = todayStr();
     ui.weekOf = weekStart(ui.date);
@@ -4169,11 +3602,6 @@
     try { raw = await Store.get(); } catch (e) { raw = null; }
     state = C.sanitizeState(raw);
     demo = false; // đổi lại sau khi đã nạp dữ liệu thật, để không lỡ ghi dữ liệu mẫu xuống máy
-    if (demoAiUsage.length) {
-      demoAiUsage.forEach(([m, u]) => { state.settings.aiUsage = C.aiAddUsage(state.settings.aiUsage, m, u); });
-      demoAiUsage.length = 0;
-      commit();
-    }
     if (deskOpen) closeDesk();
     bannerQueue.length = 0;
     if (bannerItem) nextBanner();
@@ -4196,7 +3624,11 @@
     try { raw = await Store.get(); } catch (e) { raw = null; }
     state = C.sanitizeState(raw);
     loaded = true;
-    await AI.load();
+    await Store.dropOldKey();
+    // Dữ liệu từ 1.8.0 còn các mục cài đặt của Trợ lý AI (bật/tắt, mô hình, bộ đếm lượt gọi): sanitizeState
+    // đã bỏ chúng, ghi lại ngay để chúng không còn trong dữ liệu trên máy.
+    const rs = raw && raw.settings;
+    if (rs && typeof rs === 'object' && ('aiOn' in rs || 'aiModel' in rs || 'aiUsage' in rs)) await flush();
     if (!raw) {
       // Lần mở đầu tiên: tạo sẵn bộ thói quen của bạn.
       MY_HABITS.forEach(([icon, name, time, kind], i) => state.habits.push({ id: uid(), name, icon, time, kind, createdAt: Date.now() + i }));

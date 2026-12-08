@@ -3,9 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <!-- Chính sách bảo mật: app chỉ được tải file của chính nó; máy chủ duy nhất được gửi dữ liệu tới là Gemini API
-       của Google (từ bản 1.8.0, chỉ khi bạn đã dán khoá API và dùng Trợ lý AI). -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <!-- Chính sách bảo mật: app chỉ được tải file của chính nó, không được gửi dữ liệu tới máy chủ nào khác. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Hôm Nay</title>
   <meta name="description" content="Kế hoạch ngày đơn giản: việc theo giờ, thói quen, tổng kết.">
   <meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
