@@ -7,7 +7,7 @@
   'use strict';
 
   // Phải giống CORE_VERSION trong core.js và VERSION trong sw.js (xem sw.js).
-  const APP_VERSION = '1.6.1';
+  const APP_VERSION = '1.6.2';
   const C = window.HomNayCore;
 
   // Màn hình khôi phục (lỗi L1): thay cho trang trắng khi core.js thiếu hoặc khác phiên bản với app.js,
@@ -15,6 +15,7 @@
   function showRecovery(kind, detail) {
     const view = document.getElementById('view');
     ['fab', 'tabbar', 'focus-pill', 'desk', 'sheet-root'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
+    document.body.classList.remove('has-head', 'scrolled');
     const lead = kind === 'version'
       ? 'Bản cập nhật chưa tải xong nên các file của app đang lệch phiên bản.'
       : 'App gặp lỗi khi khởi động.';
@@ -268,10 +269,8 @@
     ensureVisible();
     applyCalm();
     const fn = { today: renderToday, week: renderWeek, habits: renderHabits, review: renderReview }[ui.tab] || renderToday;
-    const demoBar = demo
-      ? `<div class="demo-bar"><span>👀 Đang xem dữ liệu mẫu · không lưu</span><button class="btn sm" type="button" data-action="demo-exit">Thoát</button></div>`
-      : '';
-    view.innerHTML = demoBar + fn();
+    view.innerHTML = fn();
+    syncHead();
     $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
     const fab = $('#fab');
     fab.hidden = ui.tab === 'review';
@@ -371,8 +370,35 @@
       .join('');
   }
 
+  /* ---------- Đầu trang đứng yên khi cuộn (1.6.2) ---------- */
+  // Đầu trang (ngày, đồng hồ, các nút) nằm cố định ở trên; chỉ phần nội dung bên dưới cuộn.
+  // Đầu trang không chiếm chỗ trong trang nên đo chiều cao của nó để nội dung bắt đầu ngay bên dưới.
+  let headObs = null;
+  function syncHead() {
+    if (headObs) { headObs.disconnect(); headObs = null; }
+    const hd = view.querySelector('.page-head');
+    document.body.classList.toggle('has-head', !!hd);
+    if (!hd) return;
+    const setH = () => document.documentElement.style.setProperty('--head-h', `${Math.ceil(hd.getBoundingClientRect().height)}px`);
+    setH();
+    if (window.ResizeObserver) { headObs = new ResizeObserver(setH); headObs.observe(hd); }
+    markScrolled();
+  }
+  // Có nội dung chạy bên dưới thì đầu trang hiện nền mờ và đường kẻ mảnh để tách khỏi nội dung.
+  function markScrolled() {
+    if (document.body.classList.contains('locked')) return; // đang mở bảng: giữ nguyên như lúc mở
+    document.body.classList.toggle('scrolled', window.scrollY > 2);
+  }
+  let scrollRaf = 0;
+  window.addEventListener('scroll', () => {
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; markScrolled(); });
+  }, { passive: true });
+
   function pageHead(o) {
-    return `<header class="page-head">
+    const demoBar = demo
+      ? `<div class="demo-bar"><span>👀 Đang xem dữ liệu mẫu · không lưu</span><button class="btn sm" type="button" data-action="demo-exit">Thoát</button></div>`
+      : '';
+    return `<header class="page-head">${demoBar}
       <div class="head-row">
         <span class="eyebrow">${esc(o.eyebrow)}</span>
         <div class="head-actions">
@@ -388,8 +414,7 @@
           : `<div class="head-title"><span class="h1">${esc(o.title)}</span></div>`}
         ${o.clock ? `<span class="head-clock" data-live="clock">${fmtClock(Date.now())}</span>` : ''}
       </div>
-      ${o.extra || ''}
-    </header>`;
+    </header>${o.extra || ''}`;
   }
 
   function ring(pct, label) {
@@ -1162,6 +1187,7 @@
           <div class="chips">${DURATIONS.map(([v, l]) => `<button class="chip ${draft.duration === v ? 'on' : ''}" type="button" data-action="chip" data-group="duration" data-value="${v}">${l}</button>`).join('')}</div>
           <div class="label">Nhắc trước</div>
           <div class="chips">${REMINDS.map(([v, l]) => `<button class="chip ${draft.remind === v ? 'on' : ''}" type="button" data-action="chip" data-group="remind" data-value="${chipVal(v)}">${l}</button>`).join('')}</div>
+          <p class="set-note" id="remind-note" aria-live="polite"></p>
         </div>
         <div class="label">Lặp lại</div>
         <div class="chips">${REPEAT_PRESETS.map(([k, l]) => `<button class="chip ${draft.repeatMode === k ? 'on' : ''}" type="button" data-action="repeat-preset" data-value="${k}">${l}</button>`).join('')}</div>
@@ -1193,6 +1219,19 @@
     $('#timed-fields').classList.toggle('is-disabled', !has);
     $$('.chip[data-group="remind"]').forEach((c) => c.classList.toggle('on', parseChip(c.dataset.value) === draft.remind));
     $$('.chip[data-group="duration"]').forEach((c) => c.classList.toggle('on', Number(c.dataset.value) === draft.duration));
+    updateRemindNote();
+  }
+  // Dòng ghi rõ chuông sẽ kêu lúc nào (bản 1.6.2).
+  function updateRemindNote() {
+    const el = $('#remind-note');
+    if (!el || !draft) return;
+    if (!draft.start) { el.textContent = ''; return; }
+    if (draft.remind == null) { el.textContent = 'Việc này không kêu chuông.'; return; }
+    const s = toMin(draft.start), parts = [];
+    if (draft.remind > 0) parts.push(`${fromMin(s - draft.remind)} (trước ${draft.remind} phút)`);
+    parts.push(`${draft.start} (bắt đầu)`);
+    if (state.settings.endAlert) parts.push(`${fromMin(s + (Number(draft.duration) || 30))} (hết giờ, nếu chưa xong)`);
+    el.textContent = `Chuông kêu lúc ${parts.join(' · ')} — khi app đang mở.`;
   }
 
   function setRepeatPreset(k) {
@@ -2083,8 +2122,11 @@
         <div class="set-group">
           <label class="set-row"><div><div class="t">Âm thanh khi nhắc</div><div class="d">Chỉ kêu khi app đang mở trên màn hình</div></div>
             <input class="switch" type="checkbox" data-setting="sound" ${s.sound ? 'checked' : ''}></label>
+          <label class="set-row"><div><div class="t">Báo khi hết giờ</div><div class="d">Kêu lúc hết khung giờ nếu việc chưa đánh dấu xong</div></div>
+            <input class="switch" type="checkbox" data-setting="endAlert" ${s.endAlert ? 'checked' : ''}></label>
           <div class="set-row col"><div class="t">Mặc định nhắc trước</div><div class="chips">${chips('remind-default', REMINDS, s.remindDefault)}</div></div>
         </div>
+        <p class="set-note">Mỗi việc có giờ kêu chuông: trước giờ bắt đầu (theo số phút đã chọn), đúng giờ bắt đầu và lúc hết giờ. Chọn "Không" ở một việc thì việc đó không kêu.</p>
 
         <div class="set-title">Nhắc qua Phím tắt (Lời nhắc iPhone)</div>
         <div class="set-group">
@@ -2282,13 +2324,16 @@
     o.stop(start + dur + 0.05);
   }
   const soundReady = () => state.settings.sound && actx && actx.state === 'running';
-  function playChime() {
+  // kind: 'soft' = nhắc trước (kêu 1 hồi), 'end' = hết giờ (chuỗi đi xuống, 2 hồi), còn lại = đến giờ (2 hồi đi lên).
+  function playChime(kind) {
     if (!soundReady()) return;
     const t = actx.currentTime + 0.03;
-    [0, 1.2].forEach((off) => {
-      tone(880, t + off, 0.5, 0.22);
-      tone(1318.5, t + off + 0.16, 0.6, 0.2);
-      tone(1760, t + off + 0.32, 0.8, 0.16);
+    const notes = kind === 'end' ? [1760, 1318.5, 880] : [880, 1318.5, 1760];
+    const vols = kind === 'end' ? [0.16, 0.2, 0.22] : [0.22, 0.2, 0.16];
+    (kind === 'soft' ? [0] : [0, 1.2]).forEach((off) => {
+      tone(notes[0], t + off, 0.5, vols[0]);
+      tone(notes[1], t + off + 0.16, 0.6, vols[1]);
+      tone(notes[2], t + off + 0.32, 0.8, vols[2]);
     });
   }
   function playTick() {
@@ -2299,41 +2344,53 @@
   }
 
   /* ================= Thông báo khi app đang mở ================= */
+  // Bản 1.6.2: mỗi việc có giờ kêu tối đa 3 lần — nhắc trước, đúng giờ bắt đầu, hết giờ (xem C.taskAlerts).
+  // Mốc đã kêu được lưu (key kèm thời điểm) để mở lại app không kêu lại; mốc cũ hơn 2 ngày tự xoá.
   const FIRED_KEY = 'homnay-fired';
-  let firedDate = todayStr();
-  let fired = (() => {
+  const ALERT_GRACE = 10 * 60000; // mở app trễ tối đa 10 phút sau mốc vẫn được báo
+  const fired = (() => {
     try {
       const o = JSON.parse(localStorage.getItem(FIRED_KEY) || '{}');
-      return o.date === firedDate && Array.isArray(o.keys) ? new Set(o.keys) : new Set();
-    } catch (e) { return new Set(); }
+      if (o && o.v === 2 && o.keys && typeof o.keys === 'object') return new Map(Object.entries(o.keys).filter(([, at]) => Number.isFinite(at)));
+    } catch (e) { /* bỏ qua */ }
+    return new Map();
   })();
-  function markFired(key) {
-    fired.add(key);
-    try { localStorage.setItem(FIRED_KEY, JSON.stringify({ date: firedDate, keys: Array.from(fired) })); } catch (e) { /* bỏ qua */ }
+  function markFired(key, at) {
+    fired.set(key, at);
+    const old = Date.now() - 2 * 864e5;
+    for (const [k, v] of fired) if (v < old) fired.delete(k);
+    try { localStorage.setItem(FIRED_KEY, JSON.stringify({ v: 2, keys: Object.fromEntries(fired) })); } catch (e) { /* bỏ qua */ }
   }
   const snoozed = new Map();
   const bannerQueue = [];
   let bannerItem = null;
+  let alertTimer = null;
 
   function checkReminders() {
-    const t0 = todayStr(), n = nowMin(), ms = Date.now();
-    if (firedDate !== t0) { firedDate = t0; fired = new Set(); }
+    const t0 = todayStr(), ms = Date.now(), y = addDays(t0, -1);
     ensureRange(t0, t0);
+    let next = Infinity;
     for (const t of state.tasks) {
-      if (t.date !== t0 || t.done || !t.start || t.remind == null) continue;
-      const at = Math.max(0, toMin(t.start) - t.remind);
-      const key = `${t.id}|${t.start}|${t.remind}`;
-      if (n >= at && n <= at + 10 && !fired.has(key)) { markFired(key); queueBanner({ kind: 'task', id: t.id }); }
+      // Việc của hôm qua vẫn xét để báo hết giờ cho việc vắt qua nửa đêm.
+      if (t.date !== t0 && t.date !== y) continue;
+      const alerts = C.taskAlerts(t, state.settings.endAlert);
+      if (!alerts.length) continue;
+      const { due, skip } = C.alertDue(alerts, ms, fired, ALERT_GRACE);
+      for (const x of skip) markFired(x.key, x.at);
+      // Tới mốc mới thì bỏ "5 phút nữa" đang chờ của việc này, để một mốc không kêu hai lần.
+      if (due) { markFired(due.key, due.at); snoozed.delete(t.id); queueBanner({ kind: 'task', id: t.id }); }
+      for (const x of alerts) if (x.at > ms && x.at < next) next = x.at;
     }
     // Thói quen có giờ: nhắc đúng giờ nếu hôm nay chưa làm.
     for (const hb of state.habits) {
       if (!hb.time || habitDone(hb.id, t0)) continue;
-      const at = toMin(hb.time);
-      const key = `h|${hb.id}|${hb.time}`;
-      if (n >= at && n <= at + 10 && !fired.has(key)) { markFired(key); queueBanner({ kind: 'habit', id: hb.id }); }
+      const at = msAt(t0, toMin(hb.time));
+      const key = `h|${hb.id}|${at}`;
+      if (ms >= at && ms - at <= ALERT_GRACE && !fired.has(key)) { markFired(key, at); queueBanner({ kind: 'habit', id: hb.id }); }
+      if (at > ms && at < next) next = at;
     }
     for (const [key, when] of Array.from(snoozed)) {
-      if (ms < when) continue;
+      if (ms < when) { if (when < next) next = when; continue; }
       snoozed.delete(key);
       if (key.startsWith('h:')) {
         const hb = findHabit(key.slice(2));
@@ -2343,27 +2400,57 @@
         if (t && !t.done) queueBanner({ kind: 'task', id: key });
       }
     }
+    // Hẹn giờ đúng giây cho mốc kế tiếp; vòng kiểm tra 15 giây/lần chỉ còn là dự phòng.
+    clearTimeout(alertTimer);
+    alertTimer = next - ms < 20000 ? setTimeout(checkReminders, Math.max(0, next - ms) + 150) : null;
   }
   function queueBanner(item) {
     const same = (x) => x && (x.kind === 'task' || x.kind === 'habit') && x.kind === item.kind && x.id === item.id;
-    if (same(bannerItem) || bannerQueue.some(same)) return;
+    // Cùng một việc sang mốc mới (vd. đang hiện "sắp bắt đầu" thì tới giờ bắt đầu): cập nhật nội dung và kêu lại.
+    if (same(bannerItem)) { bannerItem = item; showBanner(); return; }
+    if (bannerQueue.some(same)) return;
     bannerQueue.push(item);
     if (!bannerItem) nextBanner();
   }
   function nextBanner() {
     bannerItem = bannerQueue.shift() || null;
+    showBanner();
+  }
+  // quiet = chỉ cập nhật chữ (vd. "còn 10 phút" → "còn 9 phút"), không kêu lại.
+  let bannerHtml = '';
+  function showBanner(quiet) {
     const b = $('#banner');
-    if (!bannerItem) { b.classList.remove('show'); return; }
-    let icon = ICON.bell, title = '', sub = '', actions = '';
+    if (!bannerItem) { b.classList.remove('show'); bannerHtml = ''; return; }
+    let icon = ICON.bell, title = '', sub = '', actions = '', chime = '';
     if (bannerItem.kind === 'task') {
       const t = findTask(bannerItem.id);
-      if (!t || t.done) { nextBanner(); return; }
-      const diff = toMin(t.start) - nowMin();
+      if (!t || t.done || !t.start) { nextBanner(); return; }
+      const w = C.taskWindow(t), now = Date.now();
+      const end = fromMin(taskEnd(t));
       title = t.title;
-      sub = `${t.start} · ${diff > 0 ? `Bắt đầu sau ${fmtDur(diff)}` : diff === 0 ? 'Bắt đầu ngay bây giờ' : `Đã bắt đầu ${fmtDur(-diff)} trước`}`;
-      actions = `<button class="btn" type="button" data-action="banner-snooze">5 phút nữa</button>
-        <button class="btn" type="button" data-action="banner-close">Đóng</button>
-        <button class="btn primary" type="button" data-action="banner-done">Xong</button>`;
+      if (now < w.a) {
+        // Nhắc trước giờ bắt đầu.
+        chime = 'soft';
+        sub = `Sắp bắt đầu lúc ${t.start} · còn ${fmtDur(Math.ceil((w.a - now) / 60000))}`;
+        actions = `<button class="btn" type="button" data-action="banner-snooze">5 phút nữa</button>
+          <button class="btn" type="button" data-action="banner-close">Đóng</button>
+          <button class="btn primary" type="button" data-action="banner-done">Xong</button>`;
+      } else if (now < w.b) {
+        // Đến giờ bắt đầu (hoặc mở app khi việc đang diễn ra).
+        const late = Math.floor((now - w.a) / 60000);
+        sub = late < 1 ? `Đến giờ bắt đầu · ${t.start}–${end}` : `Đã bắt đầu ${fmtDur(late)} trước · hết giờ lúc ${end}`;
+        actions = `<button class="btn" type="button" data-action="banner-snooze">5 phút nữa</button>
+          <button class="btn" type="button" data-action="banner-close">Đóng</button>
+          <button class="btn primary" type="button" data-action="banner-focus">Tập trung ${state.settings.focusWork}p</button>`;
+      } else {
+        // Hết khung giờ mà chưa đánh dấu xong.
+        icon = ICON.alert;
+        chime = 'end';
+        sub = `Hết giờ lúc ${end} · chưa đánh dấu xong`;
+        actions = `<button class="btn" type="button" data-action="banner-extend">Thêm 15 phút</button>
+          <button class="btn" type="button" data-action="banner-close">Đóng</button>
+          <button class="btn primary" type="button" data-action="banner-done">Xong</button>`;
+      }
     } else if (bannerItem.kind === 'habit') {
       const hb = findHabit(bannerItem.id);
       if (!hb || habitDone(hb.id, todayStr())) { nextBanner(); return; }
@@ -2391,11 +2478,14 @@
           <button class="btn primary" type="button" data-action="focus-again">Tập trung ${state.settings.focusWork} phút</button>`;
       }
     }
-    b.innerHTML = `<div class="banner-top"><div class="banner-icon">${icon}</div>
+    const html = `<div class="banner-top"><div class="banner-icon">${icon}</div>
         <div class="banner-text"><b>${esc(title)}</b><span>${esc(sub)}</span></div></div>
       <div class="banner-actions ${actions.split('<button').length - 1 === 2 ? 'two' : ''}">${actions}</div>`;
+    if (quiet && html === bannerHtml) return;
+    bannerHtml = html;
+    b.innerHTML = html;
     b.classList.add('show');
-    playChime();
+    if (!quiet) playChime(chime);
   }
 
   /* ================= File: Lịch iPhone và sao lưu ================= */
@@ -2430,11 +2520,12 @@
     const days = draft && draft.id === id ? (draft.repeatMode === 'none' ? [] : normDays(draft.days)) : series ? series.days : [];
     const rrule = days.length ? C.rruleFor(days, series ? series.endDate : null, !!t.start) : null;
     // Việc không có giờ: nhắc lúc 8 giờ sáng của ngày đó.
-    const trigger = t.start ? `-PT${t.remind != null ? t.remind : 0}M` : 'PT8H';
+    // Bản 1.6.2: việc có nhắc trước thì Lịch báo 2 lần, trước giờ và đúng giờ bắt đầu (giống chuông trong app).
+    const triggers = !t.start ? ['PT8H'] : t.remind > 0 ? [`-PT${t.remind}M`, '-PT0M'] : ['-PT0M'];
     const ics = C.buildICS([{
       uid: series ? series.id : t.id, title: t.title, note: t.note,
       date: rrule && saved.origDate ? saved.origDate : t.date,
-      start: t.start, duration: t.duration || 30, trigger, rrule,
+      start: t.start, duration: t.duration || 30, triggers, rrule,
     }]);
     deliverFile(`${C.slugify(t.title)}.ics`, ics, 'text/calendar');
   }
@@ -2575,8 +2666,8 @@
         const val = parseChip(el.dataset.value);
         $$(`.chip[data-group="${group}"]`).forEach((c) => c.classList.toggle('on', c === el));
         if (group === 'priority' && draft) draft.priority = val;
-        else if (group === 'duration' && draft) draft.duration = val;
-        else if (group === 'remind' && draft) draft.remind = val;
+        else if (group === 'duration' && draft) { draft.duration = val; updateRemindNote(); }
+        else if (group === 'remind' && draft) { draft.remind = val; updateRemindNote(); }
         else if (group === 'remind-default') { state.settings.remindDefault = val; commit(); }
         else if (group === 'focus-work') { state.settings.focusWork = val; commit(); }
         else if (group === 'focus-break') { state.settings.focusBreak = val; commit(); }
@@ -2716,6 +2807,27 @@
         if (!sheetOpen()) render();
         break;
       }
+      case 'banner-focus': {
+        const t = bannerItem && bannerItem.kind === 'task' && findTask(bannerItem.id);
+        nextBanner();
+        if (t && !t.done) startFocus(t.id, 'work');
+        break;
+      }
+      case 'banner-extend': {
+        // Hết giờ mà chưa xong: kéo dài khung giờ thêm 15 phút (chuông hết giờ sẽ kêu lại ở mốc mới).
+        const t = bannerItem && bannerItem.kind === 'task' && findTask(bannerItem.id);
+        if (t && !t.done && t.start) {
+          t.duration = Math.min(720, (t.duration || 30) + 15);
+          commit();
+          playTick();
+          toast(`Đã thêm 15 phút · hết giờ lúc ${fromMin(taskEnd(t))}`);
+        }
+        nextBanner();
+        if (deskOpen) renderDesk();
+        if (!sheetOpen()) render();
+        checkReminders();
+        break;
+      }
       case 'banner-snooze':
         if (bannerItem && bannerItem.kind === 'task') snoozed.set(bannerItem.id, Date.now() + 5 * 60000);
         if (bannerItem && bannerItem.kind === 'habit') snoozed.set(`h:${bannerItem.id}`, Date.now() + 5 * 60000);
@@ -2749,7 +2861,7 @@
         draft.start = RE_TIME.test(t.value) ? t.value : null;
         if (draft.start && draft.remind == null) draft.remind = state.settings.remindDefault;
         if (!draft.start) updateTimedFields();
-        else $('#timed-fields').classList.remove('is-disabled');
+        else { $('#timed-fields').classList.remove('is-disabled'); updateRemindNote(); }
       } else {
         draft[f] = t.value;
         if (f === 'date' && draft.repeatMode === 'weekly' && RE_DATE.test(t.value)) { draft.days = [dow(t.value)]; updateRepeatUI(); }
@@ -2839,6 +2951,7 @@
     if (m !== lastMinute) {
       lastMinute = m;
       if (canRerender()) render();
+      if (bannerItem) showBanner(true); // số phút trên thông báo đang hiện luôn đúng giờ
     }
   }, 15000);
 
@@ -2870,6 +2983,7 @@
     if (document.visibilityState === 'hidden') { flush(); return; }
     syncToday();
     checkReminders();
+    if (bannerItem) showBanner(true);
     checkFocusEnd();
     if (deskOpen) renderDesk();
     if (canRerender()) render();

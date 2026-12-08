@@ -6,7 +6,7 @@
   'use strict';
 
   // Phải giống APP_VERSION trong app.js và VERSION trong sw.js (xem sw.js).
-  const CORE_VERSION = '1.6.1';
+  const CORE_VERSION = '1.6.2';
 
   /* ---------- Ngày giờ ---------- */
   const pad = (n) => String(n).padStart(2, '0');
@@ -78,6 +78,34 @@
     if (now < w.a) return 'upcoming';
     if (now < w.b) return 'current';
     return 'over';
+  }
+
+  /* ---------- Chuông nhắc việc (bản 1.6.2) ---------- */
+  // Các mốc chuông của một việc có giờ, theo thứ tự thời gian (mili giây):
+  //  'pre'   = nhắc trước `remind` phút (chỉ khi remind > 0)
+  //  'start' = đúng giờ bắt đầu (luôn có khi việc có đặt chuông)
+  //  'end'   = hết khung giờ mà chưa xong (khi bật endAlert)
+  // remind null ("Không") = việc không đặt chuông. Việc đã xong không còn mốc nào.
+  // key gồm cả thời điểm nên đổi giờ hoặc đổi số phút nhắc thì mốc mới được kêu lại.
+  function taskAlerts(t, endAlert) {
+    if (!t || t.done || !t.start || t.remind == null) return [];
+    const w = taskWindow(t);
+    const out = [];
+    if (t.remind > 0) out.push({ stage: 'pre', at: w.a - t.remind * 60000 });
+    out.push({ stage: 'start', at: w.a });
+    if (endAlert) out.push({ stage: 'end', at: w.b });
+    return out.map((x) => Object.assign(x, { key: `${t.id}|${x.stage}|${x.at}` }));
+  }
+  // Mốc cần kêu lúc `now`: mốc gần nhất đã tới, chưa kêu, và chưa quá `grace` mili giây.
+  // Các mốc đã tới trước nó (chưa kêu) trả về trong `skip` để đánh dấu đã qua: mở app trễ chỉ kêu một lần.
+  // `fired` là Set hoặc Map các key đã kêu.
+  function alertDue(alerts, now, fired, grace) {
+    const passed = alerts.filter((x) => x.at <= now);
+    if (!passed.length) return { due: null, skip: [] };
+    const last = passed[passed.length - 1];
+    const skip = passed.slice(0, -1).filter((x) => !fired.has(x.key));
+    const due = !fired.has(last.key) && now - last.at <= grace ? last : null;
+    return { due, skip };
   }
   // Xong đúng giờ = bấm xong trước khi hết khung giờ của việc.
   function doneOnTime(t) {
@@ -299,7 +327,9 @@
       if (e.rrule) lines.push(`RRULE:${e.rrule}`);
       lines.push(`SUMMARY:${icsText(e.title)}`);
       if (e.note) lines.push(`DESCRIPTION:${icsText(e.note)}`);
-      if (e.trigger) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(e.title)}`, `TRIGGER:${e.trigger}`, 'END:VALARM');
+      // Một sự kiện có thể có nhiều lần báo (RFC 5545 cho phép nhiều VALARM): e.triggers là mảng, e.trigger là một lần.
+      const triggers = Array.isArray(e.triggers) ? e.triggers : e.trigger ? [e.trigger] : [];
+      for (const tr of triggers) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(e.title)}`, `TRIGGER:${tr}`, 'END:VALARM');
       lines.push('END:VEVENT');
     }
     lines.push('END:VCALENDAR');
@@ -556,7 +586,7 @@
   /* ---------- Dữ liệu mặc định và kiểm tra dữ liệu ---------- */
   function defaultSettings() {
     return {
-      sound: true, remindDefault: 5, morning: '07:00', evening: '21:00', wakeLock: false, lastBackup: null,
+      sound: true, remindDefault: 5, endAlert: true, morning: '07:00', evening: '21:00', wakeLock: false, lastBackup: null,
       shortcutsEnabled: false, shortcutName: 'Hôm Nay Nhắc',
       focusWork: 25, focusBreak: 5, focusGoal: 0,
       deskAuto: true, deskDim: true, deskNight: 'dim', dimFrom: '22:00', dimTo: '06:00',
@@ -709,6 +739,7 @@
     const st = s.settings;
     st.sound = rs.sound !== false;
     st.remindDefault = rs.remindDefault === null ? null : int(rs.remindDefault, 0, 240, 5);
+    st.endAlert = rs.endAlert !== false; // 1.6.2: báo khi hết giờ, mặc định bật
     st.morning = time(rs.morning) || '07:00';
     st.evening = time(rs.evening) || '21:00';
     st.wakeLock = !!rs.wakeLock;
@@ -735,7 +766,7 @@
     pad, uid, isoDate, parseDate, addDays, dow, toMin, fromMin, weekStart,
     RE_DATE, RE_TIME, RE_ID, DAY_NAMES, DAY_SHORT,
     fmtLong, fmtShort, fmtDur, fmtCountdown, fmtShortDur, inTimeRange, slugify,
-    PRIORITY_LABELS, prioOf, taskWindow, taskState, doneOnTime, discipline, sortForToday, sortForDay, heroPick, elapsedFrac,
+    PRIORITY_LABELS, prioOf, taskWindow, taskState, taskAlerts, alertDue, doneOnTime, discipline, sortForToday, sortForDay, heroPick, elapsedFrac,
     normDays, sameDays, presetOf, repeatLabel, repeatMatches, expandRepeats, splitSeries, endSeries, skipInstance,
     habitStreak, HABIT_DUE_MIN, habitStatus, icsText, icsFold, rruleFor, buildICS, reminderPayload, shortcutURL, focusRemaining,
     FOCUS_FINAL_MS, focusPhase, focusOutcome,

@@ -8,7 +8,7 @@
  *  - Ra bản mới: tăng VERSION ở đây, APP_VERSION trong app.js và CORE_VERSION trong core.js cho giống nhau
  *    (trang tests/ báo lỗi nếu ba số này khác nhau).
  */
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const CACHE = `homnay-${VERSION}`;
 const INDEX = './index.html';
 const ASSETS = [

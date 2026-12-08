@@ -30,6 +30,7 @@
   --now: #d0103a;
   --switch-off: #d5dbe5;
   --bar: rgba(243, 246, 251, 0.86);
+  --head-bg: rgba(243, 246, 251, 0.94); /* nền đầu trang khi cuộn: chữ xanh 13px vẫn ≥ 5:1 dù bên dưới là khối tối */
   --toast-bg: #0f172a;
   --toast-fg: #ffffff;
   --toast-act: #34d399;
@@ -95,6 +96,7 @@
     --now: #fb7185;
     --switch-off: #334155;
     --bar: rgba(11, 15, 20, 0.86);
+    --head-bg: rgba(11, 15, 20, 0.94);
     --toast-bg: #f1f5f9;
     --toast-fg: #0b0f14;
     --toast-act: #047857;
@@ -116,8 +118,15 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* 1.6.2: tắt hiệu ứng nảy của cả trang khi kéo quá đầu/cuối (trình duyệt hỗ trợ thì có tác dụng, không thì bỏ qua).
+   scroll-padding-top: khi trình duyệt tự cuộn tới một ô, ô đó không bị đầu trang cố định che mất. */
+html {
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+  scroll-padding-top: calc(var(--head-h, 0px) + 8px);
+}
 body {
+  overscroll-behavior-y: none;
   margin: 0;
   min-height: 100vh;
   /* Ánh màu nhẹ ở đầu trang: xanh ngọc bên trái, xanh trời bên phải. */
@@ -152,9 +161,26 @@ svg { display: block; flex: none; }
   margin: 0 auto;
   padding: calc(var(--safe-t) + 12px) 16px calc(var(--tab-h) + var(--safe-b) + 104px);
 }
+/* Có đầu trang cố định: nội dung bắt đầu ngay dưới nó (chiều cao --head-h do app.js đo). */
+body.has-head #view { padding-top: calc(var(--head-h) + 6px); }
 
-/* ---------- Đầu trang ---------- */
-.page-head { margin: 2px 0 16px; }
+/* ---------- Đầu trang: đứng yên, chỉ nội dung bên dưới cuộn (1.6.2) ---------- */
+/* Lúc ở đầu trang: trong suốt, liền với nền. Khi nội dung chạy xuống dưới: nền mờ + đường kẻ mảnh như thanh tab. */
+.page-head {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 25;
+  margin: 0;
+  padding: calc(var(--safe-t) + 14px) max(16px, calc(50% - 304px)) 10px;
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+body.scrolled .page-head {
+  background: var(--head-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  backdrop-filter: blur(20px) saturate(1.6);
+  border-bottom-color: var(--line);
+}
+.page-head + .lead { margin: 0 0 16px; }
 .head-row { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
 .head-actions { display: flex; gap: 0; margin-right: -10px; }
 .eyebrow { font-size: var(--fs-foot); font-weight: var(--fw-semi); color: var(--accent-ink); }
@@ -667,6 +693,7 @@ body.calm .desk-inner { transition: none; }
 .hstrip {
   display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 6px;
   scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; scroll-padding: 0 16px;
+  overscroll-behavior-x: contain; /* vuốt ngang tới mép dải không kéo theo cả trang */
 }
 .hstrip::-webkit-scrollbar { display: none; }
 .hchip {
@@ -878,8 +905,8 @@ body.calm .hero.h-fx.ph-final { animation: none; }
 .desk .fx-segs i.on { background: var(--d-line); }
 
 /* ---------- Xem thử với dữ liệu mẫu ---------- */
+/* Nằm trong đầu trang cố định nên luôn thấy, không cần tự dính nữa. */
 .demo-bar {
-  position: sticky; top: calc(var(--safe-t) + 6px); z-index: 15;
   display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; padding: 8px 8px 8px 14px;
   border-radius: 14px; background: #312e81; color: #fff; font-size: var(--fs-sub); font-weight: var(--fw-semi);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);

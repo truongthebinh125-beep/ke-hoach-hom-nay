@@ -34,11 +34,22 @@ Web App cài lên màn hình chính iPhone: miễn phí, không hết hạn, kh�
   - Đặt **giờ** cho thói quen: app đổ chuông khi đang mở; trong **2 tiếng** sau giờ đặt, khung "Bây giờ" nhắc và dải thói quen hiện "đến giờ" (cam). Quá 2 tiếng chưa làm thì hiện "đã lỡ" (viền đỏ nét đứt), vẫn bấm đánh dấu được. Nút "Nhắc hằng ngày qua Lịch iPhone" tạo sự kiện lặp mỗi ngày để iOS tự báo.
   - Có sẵn bộ thói quen: Tập thể dục buổi sáng (06:00), Tập thể dục buổi chiều (16:00), Đọc sách, Học tập & làm việc về AI, Đọc bản tin AI & Tài chính. Bản cài mới tự có; nếu đã có dữ liệu cũ thì vào tab Thói quen → **Thêm tất cả**.
 - **Tổng kết:** % hoàn thành, tâm trạng, ghi chú cuối ngày, biểu đồ 7 ngày, chuyển việc dở sang hôm sau.
-- **Nhắc việc:** đổ chuông khi app đang mở; "Thêm vào Lịch iPhone" hoặc "Tạo Lời nhắc iPhone (Phím tắt)" để iOS tự báo kể cả khi app tắt.
+- **Nhắc việc:** đổ chuông khi app đang mở. Từ bản 1.6.2, mỗi việc có giờ kêu tối đa 3 lần:
+  - **trước giờ bắt đầu** theo số phút đã chọn (kêu 1 hồi), nút "5 phút nữa / Đóng / Xong";
+  - **đúng giờ bắt đầu** (kêu 2 hồi), nút "5 phút nữa / Đóng / Tập trung";
+  - **lúc hết giờ** nếu chưa đánh dấu xong (chuỗi chuông đi xuống), nút "Thêm 15 phút / Đóng / Xong". Tắt được ở Cài đặt → **Báo khi hết giờ**.
+  - Chọn "Đúng giờ" thì bỏ lần nhắc trước; chọn "Không" thì việc đó không kêu. Trong bảng sửa việc có dòng ghi rõ chuông kêu lúc mấy giờ.
+  - Mở app trễ (trong vòng 10 phút) chỉ kêu mốc gần nhất, không kêu dồn nhiều lần.
+  - Bấm "5 phút nữa" mà tới mốc kế tiếp trước đó (vd. tới giờ bắt đầu) thì chỉ kêu mốc mới, không kêu lại lần nữa. Thông báo đang hiện tự cập nhật số phút ("còn 5 phút", "đã bắt đầu 3 phút trước") mà không kêu lại.
+  - "Thêm vào Lịch iPhone" hoặc "Tạo Lời nhắc iPhone (Phím tắt)" để iOS tự báo kể cả khi app tắt. File Lịch của việc có nhắc trước có 2 lần báo: trước giờ và đúng giờ bắt đầu.
 - **Sao lưu:** xuất / khôi phục file `.json`.
 - **Giảm chuyển động** (Cài đặt → Màn hình): tắt dòng cát chảy trong đồng hồ cát và nhấp nháy khi quá giờ; đồng hồ đếm vẫn chạy bình thường.
 
 Giao diện (từ bản 1.3): nền trắng mát, màu chủ đạo xanh ngọc, mỗi ô chỉ số một màu riêng, có chế độ tối tự động theo iPhone. Mọi cặp màu chữ–nền đã được đo theo chuẩn tương phản WCAG 2 (chữ thường ≥ 4,5:1), nút bấm có vùng chạm ≥ 44×44 điểm theo khuyến nghị của Apple.
+
+Từ bản 1.6.2:
+- **Logo mới** (do bạn cung cấp): khung vàng, đại bàng bay trên mặt biển lúc hoàng hôn, cuốn lịch có dấu tích và cây bút, dòng chữ "APP – KẾ HOẠCH HÀNG NGÀY". Ảnh gốc 1254×1254 được thu nhỏ thành `icons/icon-512.png`, `icon-192.png` và `icon-180.png` (icon iPhone).
+- **Cuộn trang gọn hơn:** đầu trang (ngày, đồng hồ, các nút) đứng yên ở trên, chỉ phần nội dung bên dưới cuộn. Khi nội dung chạy dưới đầu trang, đầu trang hiện nền mờ và một đường kẻ mảnh. Dòng tóm tắt ở tab Tuần và Thói quen nằm trong phần cuộn. App cũng xin trình duyệt tắt hiệu ứng nảy khi kéo quá đầu/cuối trang (`overscroll-behavior`); Safari trên iPhone chỉ hỗ trợ một phần thuộc tính này nên có thể vẫn còn chút nảy ở phần nội dung.
 
 Dữ liệu chỉ nằm trên điện thoại. App bị chặn kết nối tới mọi máy chủ khác (xem dòng `Content-Security-Policy` trong `index.html`).
 
@@ -91,6 +102,8 @@ App gửi sang phím tắt một đoạn chữ dạng `{"title": "...", "due": "
 
 Tải **tất cả** file mới lên kho GitHub (ghi đè file cũ; từ bản 1.1 có thêm file `core.js`). Điện thoại tự tải bản mới ở nền khi có mạng, dùng nó từ lần mở app kế tiếp và hiện thông báo "Đã có phiên bản mới".
 
+**Icon trên màn hình chính** (logo đại bàng từ bản 1.6.2): theo báo lỗi WebKit 216197, iPhone không tự đổi icon của web app đã thêm vào màn hình chính. Muốn thấy logo mới: vào app → **Cài đặt → Xuất file sao lưu** trước, rồi xoá icon cũ khỏi màn hình chính, mở lại địa chỉ app bằng Safari và **Thêm vào MH chính** lần nữa. Nếu dữ liệu không còn, vào **Cài đặt → Khôi phục từ file sao lưu** và chọn file vừa xuất.
+
 Từ bản 1.5.1, điện thoại chỉ chuyển sang bản mới khi đã tải **đủ mọi file** của bản đó. Nếu mạng rớt giữa chừng, app vẫn chạy bản cũ và lần mở sau tải lại. Nếu gặp màn hình **"Chưa mở được app"** (bộ file lẫn lộn do bản cũ để lại, hoặc lỗi khi khởi động), hãy bật mạng rồi bấm **Thử lại**. Vẫn không được thì bấm **Tải lại toàn bộ**: nút này xoá bộ nhớ đệm file của app, dữ liệu vẫn giữ nguyên. Dữ liệu cũ được giữ nguyên và tự nâng cấp: việc có ngôi sao "quan trọng" ở bản cũ thành mức **Quan trọng**, việc còn lại thành **Bình thường**. Lên bản 1.5, thói quen có tên chứa "thể dục", "chạy", "đạp xe", "tập luyện" hoặc "gym" được tự đánh dấu là thói quen tập thể dục; tắt được trong phần sửa thói quen.
 
 ## Giới hạn cần biết
@@ -103,4 +116,4 @@ Từ bản 1.5.1, điện thoại chỉ chuyển sang bản mới khi đã tải
 
 ## Kiểm thử (dành cho người sửa mã)
 
-Thư mục `tests/` (có trong bản mã nguồn, không cần tải lên GitHub) chứa 75 phép thử cho `core.js`, gồm cả phép thử kiểm tra `app.js`, `core.js`, `sw.js` có cùng số phiên bản (khi ra bản mới phải tăng cả ba). Chạy một máy chủ tĩnh ở thư mục gốc, ví dụ `python -m http.server 8765`, rồi mở `http://localhost:8765/tests/`.
+Thư mục `tests/` (có trong bản mã nguồn, không cần tải lên GitHub) chứa 79 phép thử cho `core.js`, gồm cả phép thử kiểm tra `app.js`, `core.js`, `sw.js` có cùng số phiên bản (khi ra bản mới phải tăng cả ba). Chạy một máy chủ tĩnh ở thư mục gốc, ví dụ `python -m http.server 8765`, rồi mở `http://localhost:8765/tests/`.
