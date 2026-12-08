@@ -6,7 +6,7 @@
   'use strict';
 
   // Phải giống APP_VERSION trong app.js và VERSION trong sw.js (xem sw.js).
-  const CORE_VERSION = '1.6.3';
+  const CORE_VERSION = '1.7.0';
 
   /* ---------- Ngày giờ ---------- */
   const pad = (n) => String(n).padStart(2, '0');
@@ -583,6 +583,479 @@
     return { far, fast };
   }
 
+  /* ---------- Trợ lý lập kế hoạch (bản 1.7.0) ---------- */
+  // Đọc một đoạn tiếng Việt (gõ, hoặc đọc bằng phím micro của bàn phím iPhone) thành danh sách việc:
+  // tên việc, giờ bắt đầu, thời lượng, mức ưu tiên, buổi trong ngày; rồi xếp các việc chưa có giờ vào chỗ trống.
+  // Chạy hoàn toàn trên máy bằng quy tắc đọc câu (không phải mô hình AI trên mạng), không gửi chữ đi đâu.
+  // Đọc chính tả tiếng Việt của iPhone không tự thêm dấu câu (Apple: tự thêm dấu câu không có tiếng Việt),
+  // nên phải tự tách việc theo giờ, thời lượng, buổi, từ nối ("rồi", "sau đó"...) và động từ mở đầu việc.
+  const PLAN_PARTS = { sang: [360, 690], trua: [660, 810], chieu: [810, 1080], toi: [1080, 1350], dem: [1260, 1439] };
+  const PLAN_PART_LABELS = { sang: 'buổi sáng', trua: 'buổi trưa', chieu: 'buổi chiều', toi: 'buổi tối', dem: 'ban đêm' };
+  const PLAN_LATEST = 1439; // việc phải kết thúc trong ngày (23:59)
+
+  const words = (list) => list.map(([p, v]) => [p.split(' '), v]).sort((a, b) => b[0].length - a[0].length);
+  const P_CONNECT = words(['sau đó', 'sau nữa', 'tiếp theo', 'tiếp đó', 'tiếp nữa', 'kế đến', 'kế tiếp', 'kế đó', 'xong thì',
+    'xong rồi', 'rồi thì', 'rồi', 'cuối cùng', 'đầu tiên', 'trước tiên', 'trước hết', 'ngoài ra', 'thêm nữa', 'còn nữa',
+    'với lại', 'thứ nhất'].map((p) => [p, 1]));
+  const P_PRIO = words([['không gấp', 4], ['không cần gấp', 4], ['không quan trọng', 4], ['để sau', 4], ['khi rảnh', 4],
+    ['lúc rảnh', 4], ['nếu rảnh', 4], ['nếu có thời gian', 4], ['khi có thời gian', 4], ['rất gấp', 1], ['cực gấp', 1],
+    ['khẩn cấp', 1], ['gấp', 1], ['khẩn', 1], ['rất quan trọng', 2], ['quan trọng', 2], ['ưu tiên', 2]]);
+  const P_DATE = words([['ngày hôm nay', 0], ['hôm nay', 0], ['bữa nay', 0], ['ngày mai', 1]]);
+  // [cụm từ, buổi, là ngày mai]
+  const P_PART = words([['sáng sớm', 'sang'], ['buổi sáng', 'sang'], ['sáng nay', 'sang'], ['sáng mai', 'sang+'], ['sáng', 'sang'],
+    ['buổi trưa', 'trua'], ['trưa nay', 'trua'], ['trưa mai', 'trua+'], ['trưa', 'trua'],
+    ['buổi chiều', 'chieu'], ['chiều nay', 'chieu'], ['chiều mai', 'chieu+'], ['xế chiều', 'chieu'], ['chiều', 'chieu'],
+    ['buổi tối', 'toi'], ['tối nay', 'toi'], ['tối mai', 'toi+'], ['tối', 'toi'],
+    ['ban đêm', 'dem'], ['đêm nay', 'dem'], ['đêm', 'dem'], ['khuya', 'dem']]);
+  // Từ chỉ buổi đứng sau những từ này là một phần tên việc ("ăn trưa", "ngủ trưa", "bữa tối") — vẫn dùng làm gợi ý buổi.
+  const PART_IN_TITLE_PREV = new Set(['ăn', 'bữa', 'ngủ', 'cơm', 'tiệc', 'phê', 'điểm']);
+  // "sáng tạo", "tối ưu", "chiều cao"... không phải chỉ buổi.
+  const PART_NOT_BEFORE = new Set(['tạo', 'kiến', 'lập', 'suốt', 'sủa', 'rực', 'chói', 'bóng', 'trưng', 'tỏ', 'ưu', 'đa',
+    'thiểu', 'giản', 'mật', 'tăm', 'om', 'thui', 'dạ', 'cao', 'dài', 'rộng', 'ngang', 'sâu', 'chuộng', 'lòng', 'theo', 'hướng']);
+  // Từ đệm: không phải nội dung việc (bỏ ở đầu/cuối tên việc).
+  const P_FILLER = new Set(['tôi', 'mình', 'tớ', 'tao', 'sẽ', 'cần', 'phải', 'muốn', 'định', 'nhớ', 'nên', 'hãy', 'có', 'lúc',
+    'vào', 'khoảng', 'tầm', 'chừng', 'cỡ', 'từ', 'trong', 'mất', 'đến', 'tới', 'thì', 'là', 'và', 'rồi', 'còn', 'nhé', 'nha',
+    'nhá', 'nhỉ', 'ạ', 'đã', 'nữa', 'luôn', 'thôi', 'đúng', 'xong', 'ừ', 'ừm', 'ờ', 'ờm', 'à', 'ừa', 'ơ', 'ok', 'oke', 'okay',
+    'vâng', 'dạ']);
+  const P_LEAD_KEEP = new Set(['đến', 'tới', 'nữa', 'luôn', 'thôi', 'đã', 'nhé', 'nha', 'nhá', 'nhỉ', 'ạ']); // không bỏ ở đầu tên
+  const P_TRAIL_KEEP = new Set(['tôi', 'mình', 'tớ', 'tao', 'có', 'cần', 'phải', 'nên', 'hãy', 'còn']); // không bỏ ở cuối tên
+  // Sau giờ/thời lượng mà gặp các từ này thì vẫn là tên việc cũ ("họp 8 giờ với khách").
+  const P_PREP = new Set(['với', 'cho', 'cùng', 'ở', 'tại', 'để', 'về', 'của', 'bằng', 'qua']);
+  // Cụm mở đầu một việc mới khi đọc liền không có dấu câu ("họp nhóm viết báo cáo" → 2 việc).
+  const P_STRONG = words(['họp', 'gọi điện', 'gọi cho', 'viết', 'đọc', 'nấu', 'dọn', 'rửa', 'giặt', 'đón', 'gửi', 'nộp',
+    'kiểm tra', 'chuẩn bị', 'sửa', 'đạp xe', 'chạy bộ', 'tập gym', 'tập thể dục', 'tập luyện', 'tập yoga', 'bơi', 'thiền',
+    'tắm', 'gặp', 'thăm', 'soạn', 'ôn bài', 'ôn tập', 'tưới', 'lau', 'quét', 'trả lời', 'xử lý', 'hoàn thành', 'đi chợ',
+    'đi siêu thị', 'đi ngủ', 'ngủ trưa', 'ăn sáng', 'ăn trưa', 'ăn tối', 'uống thuốc', 'đi làm', 'khám', 'học bài', 'làm bài']
+    .map((p) => [p, 1]));
+  const P_NO_SPLIT_PREV = new Set(['đi', 'để', 'cho', 'với', 'nhờ', 'hẹn', 'cùng', 'giúp', 'phải', 'cần', 'sẽ', 'muốn', 'định',
+    'nhớ', 'đang', 'lại', 'đưa', 'và', 'hay', 'hoặc', 'rồi', 'mới', 'vừa', 'không', 'chưa']);
+  const NUM_DIGIT = { 'không': 0, 'một': 1, 'hai': 2, 'ba': 3, 'bốn': 4, 'năm': 5, 'sáu': 6, 'bảy': 7, 'bẩy': 7, 'tám': 8, 'chín': 9 };
+  const NUM_AFTER_TEN = { 'một': 1, 'hai': 2, 'ba': 3, 'bốn': 4, 'lăm': 5, 'sáu': 6, 'bảy': 7, 'bẩy': 7, 'tám': 8, 'chín': 9 };
+  const NUM_AFTER_TENS = Object.assign({}, NUM_AFTER_TEN, { 'mốt': 1, 'tư': 4, 'nhăm': 5 });
+  const UNIT_WORDS = new Set(['giờ', 'tiếng', 'phút', 'p', 'ph', 'g', 'rưỡi']);
+  // Thời lượng ước tính khi không nói rõ (phút). Chỉ là ước tính để xếp lịch; app ghi chữ "ước tính" bên cạnh.
+  const DUR_GUESS = [
+    [/họp|hội ý|giao ban|meeting/, 60], [/gọi điện|gọi cho|điện thoại/, 15], [/email|mail|tin nhắn|nhắn tin|trả lời/, 15],
+    [/báo cáo|thuyết trình|slide|đề xuất|hợp đồng/, 60], [/viết|soạn/, 45], [/đọc/, 30], [/ôn |ôn$|học/, 60],
+    [/chạy/, 45], [/đạp xe/, 60], [/bơi/, 45], [/gym|thể dục|tập luyện|yoga|tập/, 45], [/thiền/, 15], [/nấu/, 45],
+    [/ăn sáng|điểm tâm/, 20], [/ăn trưa|ăn tối|ăn cơm|bữa/, 45], [/đi chợ|siêu thị|mua sắm|mua/, 45],
+    [/ngủ trưa/, 30], [/dọn|lau|quét|giặt|rửa/, 30], [/đón|đưa/, 30], [/khám|bác sĩ|nha sĩ|bệnh viện/, 60],
+    [/cà phê|cafe/, 45], [/gặp|hẹn/, 60], [/xem phim/, 120], [/tắm/, 15], [/uống thuốc/, 5], [/tưới/, 15],
+  ];
+  function guessDuration(title) {
+    const t = String(title).toLowerCase();
+    for (const [re, min] of DUR_GUESS) if (re.test(t)) return min;
+    return 30;
+  }
+
+  // Tách chữ thành từ, số, giờ viết liền (8:30, 8h30, 8h), dấu câu. Giữ vị trí để lấy lại nguyên văn tên việc.
+  function planTokens(src) {
+    const re = /(\d{1,2})[:hg](\d{2})(?!\d)|(\d{1,2})h(?![\p{L}\d])|(\d+(?:[.,]\d+)?)|([\p{L}\p{M}]+)|([-–—])|([.,;!?\n\r]+)|(\S)/gu;
+    const toks = [];
+    let m;
+    while ((m = re.exec(src))) {
+      const s = m.index, e = s + m[0].length;
+      if (m[1] != null) toks.push({ t: 'hm', h: +m[1], m: +m[2], s, e });
+      else if (m[3] != null) toks.push({ t: 'hm', h: +m[3], m: 0, s, e });
+      else if (m[4] != null) toks.push({ t: 'n', v: parseFloat(m[4].replace(',', '.')), s, e });
+      else if (m[5] != null) toks.push({ t: 'w', k: m[5].toLowerCase(), s, e });
+      else if (m[6] != null) {
+        // Gạch ngang có cách hai bên là dấu ngăn ("họp - viết"), viết liền là một phần tên ("e-mail") hoặc khoảng giờ ("8-10 giờ").
+        const spaced = /\s/.test(src[s - 1] || ' ') && /\s/.test(src[e] || ' ');
+        toks.push({ t: spaced ? 'sep' : 'dash', s, e });
+      } else if (m[7] != null) toks.push({ t: 'sep', s, e });
+      else toks.push({ t: 'x', s, e });
+    }
+    return toks;
+  }
+  // Số đọc bằng chữ 0–99 bắt đầu ở toks[i] → { v, n } (n = số từ) hoặc null.
+  function numWordsAt(toks, i) {
+    const w = (k) => (toks[k] && toks[k].t === 'w' ? toks[k].k : null);
+    const a = w(i);
+    if (a === 'mười') {
+      const b = w(i + 1);
+      return b != null && b in NUM_AFTER_TEN ? { v: 10 + NUM_AFTER_TEN[b], n: 2 } : { v: 10, n: 1 };
+    }
+    if (a == null || !(a in NUM_DIGIT)) return null;
+    const d = NUM_DIGIT[a];
+    if (d >= 2 && w(i + 1) === 'mươi') {
+      const c = w(i + 2);
+      return c != null && c in NUM_AFTER_TENS ? { v: d * 10 + NUM_AFTER_TENS[c], n: 3 } : { v: d * 10, n: 2 };
+    }
+    return { v: d, n: 1 };
+  }
+  // Đổi số bằng chữ thành số, chỉ khi rõ là số giờ/phút ("tám giờ", "ba mươi phút", "giờ mười lăm"):
+  // "gọi cho ba", "hoa mai" giữ nguyên chữ.
+  function mergeNumberWords(toks) {
+    const out = [];
+    const kOf = (t) => (t && t.t === 'w' ? t.k : '');
+    for (let i = 0; i < toks.length; i++) {
+      const nw = toks[i].t === 'w' ? numWordsAt(toks, i) : null;
+      if (nw) {
+        const next = kOf(toks[i + nw.n]), prev = kOf(out[out.length - 1]);
+        let ok = UNIT_WORDS.has(next);
+        if (!ok && prev === 'kém') ok = true;
+        if (!ok && prev === 'giờ' && (nw.n > 1 || next === 'phút')) ok = true;
+        if (!ok && (next === 'đến' || next === 'tới')) {
+          const t2 = toks[i + nw.n + 1];
+          const n2 = t2 && t2.t === 'w' ? numWordsAt(toks, i + nw.n + 1) : null;
+          const after = n2 ? kOf(toks[i + nw.n + 1 + n2.n]) : t2 && t2.t === 'n' ? kOf(toks[i + nw.n + 2]) : '';
+          ok = UNIT_WORDS.has(after);
+        }
+        if (ok) {
+          out.push({ t: 'n', v: nw.v, s: toks[i].s, e: toks[i + nw.n - 1].e });
+          i += nw.n - 1;
+          continue;
+        }
+      }
+      out.push(toks[i]);
+    }
+    return out;
+  }
+
+  // Giờ nói ra → phút trong ngày. Có buổi thì theo buổi; không có buổi thì đoán (1–5 giờ hiểu là chiều;
+  // hôm nay mà giờ buổi sáng đã qua hơn 30 phút thì hiểu là chiều/tối) và đánh dấu "đoán".
+  function resolveClock(h, m, part, nowMin) {
+    if (h === 24) h = 0;
+    if (h > 12 || h === 0) return { min: h * 60 + m, guess: false };
+    if (part === 'sang') return { min: h * 60 + m, guess: false };
+    if (part === 'trua') return { min: (h >= 10 ? h : h + 12) * 60 + m, guess: false };
+    if (part === 'chieu') return { min: (h === 12 ? 12 : h + 12) * 60 + m, guess: false };
+    if (part === 'toi') return { min: (h === 12 ? 0 : h + 12) * 60 + m, guess: false };
+    if (part === 'dem') return { min: (h === 12 ? 0 : h >= 6 ? h + 12 : h) * 60 + m, guess: false };
+    if (h === 12) return { min: 720 + m, guess: false };
+    let H = h <= 5 ? h + 12 : h;
+    if (nowMin != null && H < 12 && H * 60 + m < nowMin - 30) H += 12;
+    return { min: H * 60 + m, guess: true };
+  }
+
+  function parsePlan(text, opts) {
+    const o = opts || {};
+    const src = String(text == null ? '' : text).normalize('NFC').slice(0, 4000);
+    const T = mergeNumberWords(planTokens(src));
+    const W = (i) => (T[i] && T[i].t === 'w' ? T[i].k : null);
+    const N = (i) => (T[i] && T[i].t === 'n' ? T[i].v : null);
+    const intN = (i) => { const v = N(i); return v != null && Number.isInteger(v) ? v : null; };
+    const phrase = (i, list) => {
+      for (const [ws, val] of list) if (ws.every((w, j) => W(i + j) === w)) return { n: ws.length, val };
+      return null;
+    };
+    const isUnit = (i) => UNIT_WORDS.has(W(i) || '');
+    // Buổi trong ngày ở vị trí i (không tính khi là một phần tên việc).
+    const partAt = (i) => {
+      const p = phrase(i, P_PART);
+      if (!p) return null;
+      if (p.n === 1 && PART_IN_TITLE_PREV.has(W(i - 1) || '')) return null;
+      if (PART_NOT_BEFORE.has(W(i + p.n) || '')) return null;
+      return { n: p.n, part: p.val.replace('+', ''), tomorrow: p.val.endsWith('+') };
+    };
+    // Giờ trong ngày, chưa tính buổi: 8:30 · 8h · 8 giờ · 8 giờ 30 (phút) · 8 giờ rưỡi · 9 giờ kém 15
+    const clockAt = (i) => {
+      const t = T[i];
+      if (!t) return null;
+      if (t.t === 'hm') return t.h <= 24 && t.m <= 59 ? { h: t.h, m: t.m, n: 1 } : null;
+      const h = intN(i);
+      if (h == null || h > 24 || (W(i + 1) !== 'giờ' && W(i + 1) !== 'g')) return null;
+      if (W(i + 2) === 'đồng' && W(i + 3) === 'hồ') return null; // "2 giờ đồng hồ" là thời lượng
+      if (W(i + 2) === 'rưỡi') return { h, m: 30, n: 3 };
+      if (W(i + 2) === 'kém') {
+        const k = intN(i + 3);
+        if (k != null && k > 0 && k < 60) return { h: h === 0 ? 23 : h - 1, m: 60 - k, n: W(i + 4) === 'phút' ? 5 : 4 };
+      }
+      const mm = intN(i + 2);
+      if (mm != null && mm < 60 && W(i + 3) !== 'tiếng' && W(i + 3) !== 'giờ' && W(i + 3) !== 'g') {
+        return { h, m: mm, n: W(i + 3) === 'phút' || W(i + 3) === 'p' ? 4 : 3 };
+      }
+      return { h, m: 0, n: 2 };
+    };
+    // Giờ kèm buổi đứng trước hoặc sau: "chiều 3 giờ", "3 giờ chiều nay".
+    const todAt = (i) => {
+      const pre = partAt(i);
+      const j = pre ? i + pre.n : i;
+      const c = clockAt(j);
+      if (!c) return null;
+      let part = pre ? pre.part : null, tomorrow = !!(pre && pre.tomorrow), n = j - i + c.n;
+      const post = partAt(i + n);
+      if (post) { part = part || post.part; tomorrow = tomorrow || post.tomorrow; n += post.n; }
+      return { h: c.h, m: c.m, part, tomorrow, n };
+    };
+    const rangeSep = (k) => (W(k) === 'đến' || W(k) === 'tới' || (T[k] && T[k].t === 'dash') ? 1 : W(k) === 'cho' && W(k + 1) === 'đến' ? 2 : 0);
+    // Khoảng giờ: "từ 8 giờ đến 9 giờ 30", "8 - 10 giờ sáng", "8h-10h".
+    const rangeAt = (i) => {
+      const j = W(i) === 'từ' ? i + 1 : i;
+      const a = todAt(j);
+      if (a) {
+        const k = j + a.n, sn = rangeSep(k);
+        const b = sn ? todAt(k + sn) : null;
+        return b ? { a, b, n: k + sn + b.n - i } : null;
+      }
+      const h = intN(j);
+      if (h != null && h <= 24 && !isUnit(j + 1)) {
+        const sn = rangeSep(j + 1);
+        const b = sn ? todAt(j + 1 + sn) : null;
+        if (b) return { a: { h, m: 0, part: b.part }, b, n: j + 1 + sn + b.n - i };
+      }
+      return null;
+    };
+    // Thời lượng: 30 phút · 1 tiếng · 1 tiếng rưỡi · 1 tiếng 30 (phút) · nửa tiếng · 1,5 tiếng · trong/mất 2 giờ · 2 giờ đồng hồ
+    const durAt = (i) => {
+      let j = i;
+      const forced = W(j) === 'trong' || W(j) === 'mất' || (W(j) === 'kéo' && W(j + 1) === 'dài');
+      if (forced) j += W(j) === 'kéo' ? 2 : 1;
+      if (W(j) === 'nửa' && (W(j + 1) === 'tiếng' || W(j + 1) === 'giờ')) return { min: 30, n: j + 2 - i };
+      if (W(j) === 'tiếng' && W(j + 1) === 'rưỡi') return { min: 90, n: j + 2 - i };
+      const v = N(j);
+      if (v == null || v <= 0) return null;
+      const u = W(j + 1);
+      let min, k = j + 2;
+      if (u === 'phút' || u === 'p' || u === 'ph') min = v;
+      else if (u === 'tiếng' || ((u === 'giờ' || u === 'g') && (forced || (W(k) === 'đồng' && W(k + 1) === 'hồ') || v > 24 || !Number.isInteger(v)))) {
+        min = v * 60;
+        if (W(k) === 'đồng' && W(k + 1) === 'hồ') k += 2;
+        if (W(k) === 'rưỡi') { min += 30; k++; } else {
+          const mm = intN(k);
+          if (mm != null && mm < 60 && (W(k + 1) === 'phút' || W(k + 1) === 'p' || !isUnit(k + 1))) {
+            min += mm;
+            k += W(k + 1) === 'phút' || W(k + 1) === 'p' ? 2 : 1;
+          }
+        }
+      } else return null;
+      return { min, n: k - i };
+    };
+    const dateAt = (i) => {
+      const p = phrase(i, P_DATE);
+      if (p) return p;
+      // "mai" đứng đầu câu: ngày mai ("mai đi họp"); ở chỗ khác có thể là tên người, hoa mai.
+      if (W(i) === 'mai' && (i === 0 || (T[i - 1] && T[i - 1].t === 'sep'))) return { n: 1, val: 1 };
+      return null;
+    };
+    const strongAt = (i) => phrase(i, P_STRONG);
+
+    const items = [];
+    let date = null;
+    const fresh = () => ({ toks: [], real: 0, closed: false, strong: false, start: null, end: null, dur: null, part: null, hint: null, prio: null });
+    let cur = fresh(), pend = [];
+    const flush = () => { if (cur.real > 0 || cur.start || cur.dur != null || cur.prio != null || cur.part) items.push(cur); cur = fresh(); };
+    const keepPend = () => { cur.toks.push(...pend); pend = []; };
+    for (let i = 0; i < T.length;) {
+      const t = T[i];
+      let m;
+      if (t.t === 'sep') { pend = []; flush(); i++; continue; }
+      if ((m = phrase(i, P_CONNECT))) { pend = []; flush(); i += m.n; continue; }
+      if ((m = dateAt(i))) { if (m.val === 1) date = 'tomorrow'; i += m.n; continue; }
+      if ((m = phrase(i, P_PRIO))) {
+        // "đọc sách 30 phút gấp trả lời email": việc trước đã đủ tên và giờ/thời lượng, sau "gấp" còn chữ → "gấp" là của việc sau.
+        const nk = W(i + m.n);
+        if (cur.closed && nk && !P_PREP.has(nk) && !P_FILLER.has(nk) && !phrase(i + m.n, P_CONNECT)) { pend = []; flush(); }
+        if (cur.prio == null) cur.prio = m.val;
+        i += m.n;
+        continue;
+      }
+      if ((m = rangeAt(i)) || (m = todAt(i))) {
+        if (cur.start != null || cur.closed) { pend = []; flush(); } else keepPend();
+        if (m.a) { cur.start = m.a; cur.end = m.b; } else cur.start = m;
+        if ((m.a ? m.a.tomorrow || m.b.tomorrow : m.tomorrow)) date = 'tomorrow';
+        if (cur.real) cur.closed = true;
+        i += m.n;
+        continue;
+      }
+      if ((m = durAt(i))) {
+        if (cur.dur != null) { pend = []; flush(); } else keepPend();
+        cur.dur = m.min;
+        if (cur.real) cur.closed = true;
+        i += m.n;
+        continue;
+      }
+      if ((m = partAt(i))) {
+        const nt = T[i + m.n];
+        const moreWords = nt && nt.t !== 'sep' && !P_PREP.has(W(i + m.n) || '');
+        if ((cur.real > 0 && moreWords) || (cur.part && cur.real > 0)) { pend = []; flush(); }
+        if (!cur.part) cur.part = m.part;
+        if (m.tomorrow) date = 'tomorrow';
+        i += m.n;
+        continue;
+      }
+      // Phần còn lại thuộc tên việc.
+      if (t.t === 'w') {
+        const k = t.k;
+        if (P_FILLER.has(k)) {
+          if (k === 'và' && cur.real > 0 && (cur.closed || strongAt(i + 1))) { pend = []; flush(); i++; continue; }
+          if (cur.closed) pend.push(t); else cur.toks.push(t);
+          i++;
+          continue;
+        }
+        if (cur.closed) {
+          if (P_PREP.has(k) || ((k === 'trước' || k === 'sau') && W(i + 1) === 'khi')) { cur.closed = false; keepPend(); } else {
+            const p = pend; pend = [];
+            flush();
+            cur.toks.push(...p);
+          }
+        } else if (cur.real > 0 && (cur.real >= 2 || cur.strong) && strongAt(i)) {
+          const prev = cur.toks.length ? cur.toks[cur.toks.length - 1] : null;
+          if (!(prev && prev.t === 'w' && P_NO_SPLIT_PREV.has(prev.k))) flush();
+        }
+        if (!cur.real && strongAt(i)) cur.strong = true;
+        const pp = phrase(i, P_PART);
+        if (pp && PART_IN_TITLE_PREV.has(W(i - 1) || '')) cur.hint = pp.val.replace('+', '');
+        cur.toks.push(t);
+        cur.real++;
+        i++;
+        continue;
+      }
+      // Số, ký tự khác ("đọc 20 trang", "C++") cũng thuộc tên việc.
+      if (cur.closed) { pend = []; flush(); }
+      cur.toks.push(t);
+      if (t.t === 'n' || t.t === 'hm') cur.real++;
+      i++;
+    }
+    pend = [];
+    flush();
+
+    // Ghép tên việc từ nguyên văn (giữ chữ hoa, dấu), bỏ từ đệm ở đầu và cuối.
+    const titleOf = (toks) => {
+      let a = 0, b = toks.length;
+      const strip = (tk, keep) => tk.t === 'w' && P_FILLER.has(tk.k) && !keep.has(tk.k);
+      while (a < b && (strip(toks[a], P_LEAD_KEEP) || toks[a].t === 'x' || toks[a].t === 'dash')) a++;
+      while (b > a && (strip(toks[b - 1], P_TRAIL_KEEP) || toks[b - 1].t === 'x' || toks[b - 1].t === 'dash')) b--;
+      const parts = [];
+      let gs = -1, ge = -1;
+      for (let i = a; i < b; i++) {
+        const tk = toks[i];
+        if (gs < 0) { gs = tk.s; ge = tk.e; continue; }
+        // Từ liền nhau trong câu gốc thì lấy nguyên đoạn; cách nhau bởi giờ/thời lượng thì nối bằng 1 dấu cách.
+        if (/^[^\S\n]*$/.test(src.slice(ge, tk.s)) || /^[^\S\n]*[-–—/+&'"][^\S\n]*$/.test(src.slice(ge, tk.s))) ge = tk.e;
+        else { parts.push(src.slice(gs, ge)); gs = tk.s; ge = tk.e; }
+      }
+      if (gs >= 0) parts.push(src.slice(gs, ge));
+      const title = parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      return title ? title[0].toLocaleUpperCase('vi') + title.slice(1) : '';
+    };
+
+    // Đoạn chỉ có giờ / thời lượng / mức ưu tiên / buổi mà không có tên việc ("họp nhóm, 9 giờ", "gửi email, quan trọng",
+    // "tối, đọc sách"): gắn vào việc liền trước nếu việc đó chưa có thông tin ấy, không thì gắn vào việc liền sau.
+    const titled = items.map((c) => ({ c, title: titleOf(c.toks) }));
+    for (let i = 0; i < titled.length; i++) {
+      if (titled[i].title) continue;
+      const x = titled[i].c;
+      const K = ['start', 'dur', 'prio', 'part'].filter((k) => x[k] != null);
+      const fits = (j) => K.every((k) => titled[j].c[k] == null);
+      let j = i - 1;
+      while (j >= 0 && !titled[j].title) j--;
+      if (j < 0 || !fits(j)) {
+        j = i + 1;
+        while (j < titled.length && !titled[j].title) j++;
+        if (j >= titled.length || !fits(j)) continue;
+      }
+      for (const k of K) titled[j].c[k] = x[k];
+      if (x.start != null) titled[j].c.end = x.end;
+    }
+
+    const out = [];
+    for (const { c, title } of titled) {
+      if (!title) continue;
+      const it = { title, start: null, duration: null, durGuess: false, timeGuess: false, priority: c.prio || 3, part: null, notes: [] };
+      if (c.start) {
+        // Buổi: nói kèm giờ > nói trong câu > giờ kết thúc > từ trong tên việc ("11 giờ 30 ăn trưa" → trưa).
+        const sp = c.start.part || c.part || (c.end ? c.end.part : null) || c.hint;
+        const r = resolveClock(c.start.h, c.start.m, sp, date === 'tomorrow' ? null : o.nowMin);
+        it.start = r.min;
+        it.timeGuess = r.guess;
+        if (c.end) {
+          const r2 = resolveClock(c.end.h, c.end.m, c.end.part || sp, null);
+          let e = r2.min;
+          if (e <= it.start && !c.end.part && e + 720 > it.start) e += 720; // "8 đến 1 giờ" → 13:00
+          if (e > it.start) it.duration = e - it.start;
+          else it.notes.push('giờ kết thúc không sau giờ bắt đầu');
+        }
+      } else it.part = c.part || c.hint;
+      if (it.duration == null && c.dur != null) it.duration = c.dur;
+      if (it.duration == null) { it.duration = guessDuration(title); it.durGuess = true; }
+      it.duration = Math.max(5, Math.min(720, Math.round(it.duration)));
+      out.push(it);
+    }
+    return { items: out, date };
+  }
+
+  // Tìm giờ bắt đầu sớm nhất trong [lo, hi] còn trống đủ dur phút (busy đã sắp theo giờ bắt đầu).
+  function findSlot(busy, lo, hi, dur, step) {
+    let t = Math.ceil(lo / step) * step;
+    for (const b of busy) {
+      if (b.e <= t) continue;
+      if (b.s >= t + dur) break;
+      t = Math.max(t, Math.ceil(b.e / step) * step);
+    }
+    return t + dur <= hi ? t : null;
+  }
+  // Xếp lịch: việc có giờ giữ nguyên giờ (báo nếu trùng hoặc đã qua); việc chưa có giờ xếp vào chỗ trống
+  // sớm nhất trong buổi đã nói (không nói buổi thì từ giờ "Lên kế hoạch buổi sáng" đến giờ "Tổng kết buổi tối"),
+  // Gấp trước rồi Quan trọng..., cùng mức thì theo thứ tự đã nói; giờ bắt đầu làm tròn 5 phút.
+  // o: { nowMin (null nếu không phải hôm nay), dayStart, dayEnd, busy: [{ s, e, title }] }
+  function schedulePlan(items, o) {
+    const step = 5;
+    const busy = (o.busy || []).map((b) => ({ s: b.s, e: b.e, title: b.title })).sort((a, b) => a.s - b.s);
+    const add = (s, e, title) => { busy.push({ s, e, title }); busy.sort((a, b) => a.s - b.s); };
+    const now5 = o.nowMin != null ? Math.ceil(o.nowMin / step) * step : null;
+    const dayStart = o.dayStart != null ? o.dayStart : 420;
+    const dayEnd = o.dayEnd != null && o.dayEnd > dayStart ? o.dayEnd : 1320;
+    const res = items.map((it, idx) => Object.assign({}, it, { idx, auto: false, notes: (it.notes || []).slice() }));
+    for (const it of res) {
+      if (it.start == null) continue;
+      if (it.start + it.duration > 1440) it.duration = Math.max(5, 1440 - it.start);
+      const e = it.start + it.duration;
+      const hit = busy.find((b) => b.s < e && it.start < b.e);
+      if (hit) it.notes.push(`trùng giờ với “${hit.title}”`);
+      if (now5 != null && it.start < o.nowMin) it.notes.push('giờ này đã qua');
+      add(it.start, e, it.title);
+    }
+    const flex = res.filter((it) => it.start == null).sort((a, b) => a.priority - b.priority || a.idx - b.idx);
+    for (const it of flex) {
+      const from = now5 != null ? Math.max(dayStart, now5) : dayStart;
+      // Giữ thứ tự đã nói ("họp 8 giờ sau đó viết báo cáo" → viết báo cáo sau khi họp xong):
+      // việc không Gấp bắt đầu sau việc đã có giờ nói liền trước nó. Không có chỗ thì bỏ ràng buộc này.
+      let after = from;
+      if (it.priority > 1) {
+        for (let k = it.idx - 1; k >= 0; k--) {
+          const p = res[k];
+          if (p.start != null) { after = Math.max(from, p.start + p.duration); break; }
+        }
+      }
+      const tryIn = (lo, hi) => (after > lo ? findSlot(busy, after, hi, it.duration, step) : null) ?? findSlot(busy, lo, hi, it.duration, step);
+      let s = null;
+      if (it.part) {
+        const [a, b] = PLAN_PARTS[it.part];
+        s = tryIn(Math.max(a, from), b);
+        if (s == null) {
+          s = tryIn(from, PLAN_LATEST);
+          if (s != null) it.notes.push(`${PLAN_PART_LABELS[it.part]} ${now5 != null && now5 >= b ? 'đã qua' : 'không còn chỗ trống'} — xếp vào giờ khác`);
+        }
+      } else {
+        s = tryIn(from, dayEnd);
+        if (s == null) {
+          s = tryIn(from, PLAN_LATEST);
+          if (s != null) it.notes.push('sau giờ tổng kết buổi tối');
+        }
+      }
+      if (s == null) { it.notes.push('không còn chỗ trống trong ngày — để chưa có giờ'); continue; }
+      it.start = s;
+      it.auto = true;
+      add(s, s + it.duration, it.title);
+    }
+    return res.sort((a, b) => (a.start == null) - (b.start == null) || (a.start || 0) - (b.start || 0) || a.idx - b.idx);
+  }
+
+  // Ghép các đoạn nhận giọng nói của trình duyệt: Safari đôi khi trả lặp lại cả câu đã nhận (đoạn sau chứa đoạn trước).
+  function mergeTranscripts(list) {
+    let out = '';
+    for (const raw of list || []) {
+      const tx = String(raw || '').replace(/\s+/g, ' ').trim();
+      if (!tx) continue;
+      const lo = out.toLowerCase(), lt = tx.toLowerCase();
+      if (!out || lt.startsWith(lo)) out = tx; // đoạn sau đã gồm cả đoạn trước
+      else if (!lo.endsWith(lt)) out = `${out} ${tx}`; // đoạn trùng đúng phần cuối thì bỏ
+    }
+    return out;
+  }
+
   /* ---------- Dữ liệu mặc định và kiểm tra dữ liệu ---------- */
   function defaultSettings() {
     return {
@@ -590,7 +1063,7 @@
       shortcutsEnabled: false, shortcutName: 'Hôm Nay Nhắc',
       focusWork: 25, focusBreak: 5, focusGoal: 0,
       deskAuto: true, deskDim: true, deskNight: 'dim', dimFrom: '22:00', dimTo: '06:00',
-      todayView: 'priority', calm: false,
+      todayView: 'priority', calm: false, autoHideNav: true,
       weightKg: 0, weeklyGoal: 150,
     };
   }
@@ -756,6 +1229,7 @@
     st.dimTo = time(rs.dimTo) || '06:00';
     st.todayView = rs.todayView === 'time' ? 'time' : 'priority';
     st.calm = !!rs.calm;
+    st.autoHideNav = rs.autoHideNav !== false; // 1.7.0: thanh tab tự ẩn, mặc định bật
     st.weightKg = int(rs.weightKg, 0, 300, 0); // 0 = chưa nhập → không ước tính calo
     st.weeklyGoal = int(rs.weeklyGoal, 30, 1000, 150);
     return s;
@@ -773,5 +1247,7 @@
     MPH_KMH, MET_RUN, MET_RIDE, WORKOUT_TYPES, metForSpeed, workoutMetrics, fmtPace, fmtNum, workoutRange, workoutWeek, workoutBadges, workoutBests,
     monthStart, daysInMonth, addMonths, monthElapsed, workoutMonth, workoutTrend,
     EXERCISE_RE, defaultSettings, defaultState, sanitizeState,
+    PLAN_PARTS, PLAN_PART_LABELS, planTokens, numWordsAt, mergeNumberWords, resolveClock, parsePlan, guessDuration,
+    findSlot, schedulePlan, mergeTranscripts,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

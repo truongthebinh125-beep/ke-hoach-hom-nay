@@ -7,7 +7,7 @@
   'use strict';
 
   // Phải giống CORE_VERSION trong core.js và VERSION trong sw.js (xem sw.js).
-  const APP_VERSION = '1.6.3';
+  const APP_VERSION = '1.7.0';
   const C = window.HomNayCore;
 
   // Màn hình khôi phục (lỗi L1): thay cho trang trắng khi core.js thiếu hoặc khác phiên bản với app.js,
@@ -112,7 +112,12 @@
     bolt: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'),
     alert: svg('<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>'),
     expand: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+    mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>'),
+    sparkle: svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>'),
   };
+  // Nút micro cạnh ô chữ (1.7.0): data-target là id của ô chữ nhận lời nói.
+  const micBtn = (id, label) => `<button class="mic" type="button" data-action="voice" data-target="${id}" aria-label="${label || 'Nhập bằng giọng nói'}">${ICON.mic}</button>`;
+  const vfield = (html, id, ta) => `<div class="vfield${ta ? ' ta' : ''}">${html}${micBtn(id)}</div>`;
 
   /* ================= Đồng hồ cát ================= */
   // Thân đồng hồ cát: bầu trên từ y=10 đến cổ ở y=32, bầu dưới từ y=32 đến y=54.
@@ -277,6 +282,7 @@
     fab.setAttribute('aria-label', ui.tab === 'habits' ? 'Thêm thói quen' : 'Thêm việc');
     updateFocusPill();
     computeBoundary();
+    Voice.check();
   }
 
   /* ---------- Cập nhật từng giây (đếm ngược, đồng hồ cát) ---------- */
@@ -392,7 +398,31 @@
   let scrollRaf = 0;
   window.addEventListener('scroll', () => {
     if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; markScrolled(); });
+    if (!document.body.classList.contains('locked')) showNav(); // cuộn trang → hiện thanh tab
   }, { passive: true });
+
+  /* ---------- Thanh tab tự ẩn (1.7.0) ---------- */
+  // Thanh tab ở dưới chỉ hiện khi cuộn hoặc chạm màn hình; để yên 3 giây thì tự ẩn (tắt được trong Cài đặt › Màn hình).
+  // Khi thanh đang ẩn, dải #nav-reveal ở mép dưới đón cú chạm đầu tiên để chỉ hiện thanh, không bấm nhầm thứ nằm bên dưới.
+  const NAV_IDLE_MS = 3000;
+  let navTimer = 0;
+  const navAutoOn = () => !!(state && state.settings && state.settings.autoHideNav !== false);
+  function showNav() {
+    clearTimeout(navTimer);
+    document.body.classList.remove('nav-hidden');
+    if (navAutoOn()) navTimer = setTimeout(hideNav, NAV_IDLE_MS);
+  }
+  function hideNav() {
+    clearTimeout(navTimer);
+    if (!navAutoOn()) return;
+    const ae = document.activeElement;
+    // Đang mở bảng, hoặc đang chọn nút trong thanh tab bằng bàn phím / VoiceOver: chờ thêm.
+    if (sheetOpen() || (ae && ae.closest && ae.closest('#tabbar'))) { navTimer = setTimeout(hideNav, NAV_IDLE_MS); return; }
+    document.body.classList.add('nav-hidden');
+  }
+  document.addEventListener('pointerdown', showNav, { capture: true, passive: true });
+  document.addEventListener('keydown', showNav, true);
+  document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('#tabbar')) showNav(); });
 
   function pageHead(o) {
     const demoBar = demo
@@ -738,12 +768,14 @@
       <form class="quick" data-form="quick-add" autocomplete="off">
         <button class="qprio p${ui.quickPrio}" type="button" data-action="quick-prio" aria-label="Mức ưu tiên của việc thêm nhanh: ${PRIO[ui.quickPrio]}">${PRIO[ui.quickPrio]}</button>
         <input id="quick-input" type="text" maxlength="200" placeholder="Thêm nhanh một việc…" enterkeyhint="done" aria-label="Thêm nhanh một việc">
+        ${micBtn('quick-input', 'Nói tên việc cần thêm')}
         <button class="qadd" type="submit" aria-label="Thêm">${ICON.plus}</button>
-      </form>`;
+      </form>
+      ${isPast ? '' : `<button class="plan-cta" type="button" data-action="open-planner">${ICON.sparkle}<span><b>Trợ lý lập kế hoạch</b>Nói cả ngày một lần, app tự tách việc và xếp giờ</span>${ICON.right}</button>`}`;
 
     if (!total) {
       const msg = isToday
-        ? '<div class="big">☀️</div><b>Một ngày mới, một trang mới</b>Gõ vào ô “Thêm nhanh” hoặc bấm nút +.<br>Mẹo: chọn mức ưu tiên cho từng việc, việc Gấp sẽ luôn nằm trên cùng.'
+        ? '<div class="big">☀️</div><b>Một ngày mới, một trang mới</b>Gõ hoặc nói vào ô “Thêm nhanh”, bấm nút +, hoặc mở <b class="inl">Trợ lý lập kế hoạch</b> và nói cả ngày một lần.<br>Mẹo: chọn mức ưu tiên cho từng việc, việc Gấp sẽ luôn nằm trên cùng.'
         : isPast
           ? '<div class="big">🗂️</div><b>Không có việc nào</b>Ngày này chưa có kế hoạch.'
           : '<div class="big">🗓️</div><b>Chưa có kế hoạch</b>Lên kế hoạch sớm để ngày đó nhẹ nhàng hơn.';
@@ -1058,7 +1090,7 @@
     h += `<div class="section-title"><span>Hôm nay bạn thấy thế nào?</span></div>
       <div class="mood">${MOODS.map(([v, e, l]) => `<button type="button" class="${rv.mood === v ? 'on' : ''}" data-action="mood" data-mood="${v}"><span>${e}</span>${l}</button>`).join('')}</div>
       <div class="section-title"><span>Ghi chú cuối ngày</span></div>
-      <textarea class="input review-note" data-input="review-note" maxlength="5000" placeholder="Điều gì làm tốt? Điều gì cần cải thiện? Ngày mai ưu tiên việc gì?">${esc(rv.note)}</textarea>`;
+      ${vfield(`<textarea id="review-note" class="input review-note" data-input="review-note" maxlength="5000" placeholder="Điều gì làm tốt? Điều gì cần cải thiện? Ngày mai ưu tiên việc gì?">${esc(rv.note)}</textarea>`, 'review-note', true)}`;
 
     const days = Array.from({ length: 7 }, (_, i) => addDays(date, i - 6));
     h += `<div class="section-title"><span>7 ngày gần nhất</span></div><div class="card"><div class="chart">${days.map((d) => {
@@ -1091,6 +1123,8 @@
   }
   function openSheet(html) {
     const root = $('#sheet-root');
+    Voice.stop('switch');
+    Voice.hideHint();
     clearTimeout(sheetTimer);
     root.innerHTML = `<div class="sheet-backdrop" data-action="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
     root.hidden = false;
@@ -1101,6 +1135,8 @@
   function closeSheet(immediate) {
     const root = $('#sheet-root');
     if (root.hidden) return;
+    Voice.stop('close');
+    Voice.hideHint();
     if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(null); }
     const ae = document.activeElement;
     if (ae && ae.blur) ae.blur();
@@ -1174,7 +1210,8 @@
         <button class="text-btn strong" type="button" data-action="save-task">Lưu</button>
       </div>
       <div class="sheet-body">
-        <input id="f-title" class="input big" type="text" data-field="title" placeholder="Bạn sẽ làm gì?" maxlength="200" autocomplete="off" enterkeyhint="done" value="${esc(draft.title)}">
+        ${vfield(`<input id="f-title" class="input big" type="text" data-field="title" placeholder="Bạn sẽ làm gì?" maxlength="200" autocomplete="off" enterkeyhint="done" value="${esc(draft.title)}">`, 'f-title')}
+        ${isNew ? `<button class="plan-link" type="button" data-action="open-planner">${ICON.sparkle}<span>Nói cả ngày một lần, app tự tách việc và xếp giờ</span></button>` : ''}
         <div class="label">Mức ưu tiên</div>
         <div class="chips prio-chips">${[1, 2, 3, 4].map((v) => `<button class="chip pchip p${v} ${draft.priority === v ? 'on' : ''}" type="button" data-action="chip" data-group="priority" data-value="${v}">${PRIO[v]}</button>`).join('')}</div>
         <div class="field-row"><label for="f-date">Ngày</label><input id="f-date" class="input" type="date" data-field="date" value="${draft.date}"></div>
@@ -1196,7 +1233,7 @@
         <div class="chips">${REPEAT_PRESETS.map(([k, l]) => `<button class="chip ${draft.repeatMode === k ? 'on' : ''}" type="button" data-action="repeat-preset" data-value="${k}">${l}</button>`).join('')}</div>
         <div class="chips day-picks" id="repeat-days" ${draft.repeatMode === 'custom' ? '' : 'hidden'}>${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button class="chip wday ${draft.days.includes(d) ? 'on' : ''}" type="button" data-action="repeat-day" data-value="${d}">${DAY_SHORT[d]}</button>`).join('')}</div>
         ${seriesInfo}
-        <textarea class="input" data-field="note" rows="3" maxlength="2000" placeholder="Ghi chú (không bắt buộc)">${esc(draft.note)}</textarea>
+        ${vfield(`<textarea id="f-note" class="input" data-field="note" rows="3" maxlength="2000" placeholder="Ghi chú (không bắt buộc)">${esc(draft.note)}</textarea>`, 'f-note', true)}
         ${isNew ? '' : `<div class="sheet-actions">
           <button class="btn block" type="button" data-action="focus-task">${ICON.focus} Bắt đầu tập trung ${state.settings.focusWork} phút</button>
           ${state.settings.shortcutsEnabled ? `<button class="btn block" type="button" data-action="task-shortcut">${ICON.bolt} Tạo Lời nhắc iPhone (Phím tắt)</button>
@@ -1434,7 +1471,7 @@
         <button class="text-btn strong" type="button" data-action="save-habit">Lưu</button>
       </div>
       <div class="sheet-body">
-        <input id="f-habit" class="input big" type="text" data-field="name" placeholder="Ví dụ: Đọc sách 20 phút" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(draft.name)}">
+        ${vfield(`<input id="f-habit" class="input big" type="text" data-field="name" placeholder="Ví dụ: Đọc sách 20 phút" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(draft.name)}">`, 'f-habit')}
         <div class="field-row"><label for="f-htime">Giờ thực hiện</label>
           <div class="time-wrap">
             <input id="f-htime" class="input" type="time" data-field="time" value="${draft.time || ''}">
@@ -1557,7 +1594,7 @@
         <div class="label">Mức gắng sức cả buổi: 1 rất nhẹ … 10 tối đa</div>
         <div class="chips rpe-chips">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => chip('w-rpe', v, String(v), draft.rpe === v)).join('')}</div>
         <p class="set-note">Chấm một lần sau khi tập xong, cho cả buổi. Theo WHO, trên thang 0–10 mức 5–6 là vận động vừa, 7–8 là vận động mạnh.</p>
-        <input class="input" type="text" maxlength="200" data-wfield="note" placeholder="Ghi chú (tuỳ chọn): cung đường, cảm giác…" value="${esc(draft.note)}">
+        ${vfield(`<input id="w-note" class="input" type="text" maxlength="200" data-wfield="note" placeholder="Ghi chú (tuỳ chọn): cung đường, cảm giác…" value="${esc(draft.note)}">`, 'w-note')}
         <div class="label">App tính được</div>
         <div class="wk-preview" id="wk-preview">${workoutPreviewHTML()}</div>
         <div class="sheet-actions">
@@ -2181,6 +2218,8 @@
             <input class="switch" type="checkbox" data-setting="wakeLock" ${s.wakeLock ? 'checked' : ''}></label>
           <label class="set-row"><div><div class="t">Giảm chuyển động</div><div class="d">Tắt dòng cát chảy và nhấp nháy khi quá giờ; đồng hồ vẫn chạy</div></div>
             <input class="switch" type="checkbox" data-setting="calm" ${s.calm ? 'checked' : ''}></label>
+          <label class="set-row"><div><div class="t">Tự ẩn thanh tab</div><div class="d">Thanh Hôm nay · Tuần · Thói quen · Tổng kết chỉ hiện khi cuộn hoặc chạm màn hình, để yên 3 giây thì ẩn</div></div>
+            <input class="switch" type="checkbox" data-setting="autoHideNav" ${s.autoHideNav !== false ? 'checked' : ''}></label>
         </div>
 
         <div class="set-title">Xem thử</div>
@@ -2607,6 +2646,383 @@
     if (dur) toastTimer = setTimeout(() => el.classList.remove('show'), dur);
   }
 
+  /* ================= Nhập bằng giọng nói (1.7.0) ================= */
+  // Chạm nút micro cạnh ô chữ. App tự chọn 1 trong 2 cách:
+  //  • 'keyboard' — app mở từ màn hình chính (standalone), hoặc trình duyệt không có nhận dạng giọng nói:
+  //    WebKit chưa cho Web Speech API chạy trong web app thêm vào màn hình chính (WebKit bug 225298), nên app
+  //    đặt con trỏ vào ô chữ, mở bàn phím và chỉ phím micro của bàn phím iPhone (Đọc chính tả, có tiếng Việt).
+  //  • 'speech' — mở bằng trình duyệt có SpeechRecognition: nghe tiếng Việt (vi-VN), chữ hiện dần vào ô.
+  //    Canh giờ để không bao giờ treo: không có phản hồi → dừng, chuyển sang phím micro của bàn phím;
+  //    đã có chữ mà im 2,5 giây → tự chốt (Safari có khi không bao giờ báo "xong"); tối đa 30 giây;
+  //    đã gọi dừng mà trình duyệt không báo kết thúc trong 1,5 giây → app tự kết thúc.
+  const Voice = (() => {
+    const getSR = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    const FIRST_WAIT = 10000; // chờ trình duyệt bắt đầu nghe (có thể đang hỏi quyền micro)
+    const IDLE_WAIT = 8000;   // đã bắt đầu mà chưa nghe được chữ nào
+    const SILENCE = 2500;     // đã có chữ, im lặng → chốt
+    const MAX_MS = 30000;
+    const END_WAIT = 1500;
+    const QUIET = new Set(['close', 'hidden', 'detached', 'switch']);
+    let broken = false; // nhận dạng của trình duyệt đã lỗi trong lần mở app này → dùng phím micro của bàn phím
+    let s = null;       // phiên đang nghe
+    let hintTimer = 0;
+    let kbTarget = null; // ô chữ đang được chỉ phím micro của bàn phím
+
+    const isStandalone = () => navigator.standalone === true || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    const mode = () => (getSR() && !broken && !isStandalone() ? 'speech' : 'keyboard');
+
+    /* --- Bong bóng hướng dẫn / trạng thái, nằm ngay trên bàn phím --- */
+    function hint(html, cls) {
+      const el = $('#voice-hint');
+      if (!el) return;
+      clearTimeout(hintTimer);
+      el.className = `voice-hint show ${cls || ''}`;
+      el.innerHTML = `<div class="vh-txt">${html}</div><button class="vh-x" type="button" data-action="voice-hint-close" aria-label="Đóng">${ICON.close}</button>`;
+    }
+    function hideHint(delay) {
+      clearTimeout(hintTimer);
+      const el = $('#voice-hint');
+      if (!el) return;
+      const go = () => { el.classList.remove('show'); };
+      if (delay) hintTimer = setTimeout(go, delay); else go();
+    }
+    // Cách 1: phím micro của bàn phím iPhone.
+    function keyboard(t) {
+      if (!t || !t.isConnected) return;
+      kbTarget = t;
+      t.focus();
+      const n = t.value.length;
+      try { t.setSelectionRange(n, n); } catch (e) { /* ô không hỗ trợ chọn chữ */ }
+      hint(`<b>Chạm phím micro 🎤 trên bàn phím rồi nói</b>
+        <span>Phím micro ở góc dưới bên phải bàn phím. Không thấy phím: vào Cài đặt › Cài đặt chung › Bàn phím, bật Đọc chính tả.
+        Muốn nhận tiếng Việt thì để bàn phím ở Tiếng Việt (chuyển bằng phím quả địa cầu).</span>`, 'kb');
+      const first = t.value;
+      const onIn = () => { if (t.value !== first) { hideHint(1500); t.removeEventListener('input', onIn); } };
+      t.addEventListener('input', onIn);
+      const onOut = () => {
+        t.removeEventListener('blur', onOut);
+        t.removeEventListener('input', onIn);
+        setTimeout(() => { if (document.activeElement !== t) hideHint(); }, 150);
+      };
+      t.addEventListener('blur', onOut);
+      hintTimer = setTimeout(() => hideHint(), 20000);
+    }
+
+    function setBtn(me, on) {
+      const b = me.btn && me.btn.isConnected ? me.btn : $(`.mic[data-target="${me.target.id}"]`);
+      if (!b) return;
+      b.classList.toggle('rec', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.setAttribute('aria-label', on ? 'Dừng nghe' : 'Nhập bằng giọng nói');
+    }
+    function idle(me, ms) {
+      clearTimeout(me.t.idle);
+      // Đã có chữ → chốt; trình duyệt đã bắt đầu nghe mà không có chữ → "không nghe thấy";
+      // trình duyệt chưa hề bắt đầu → coi là treo, lần sau dùng phím micro của bàn phím.
+      me.t.idle = setTimeout(() => { if (s === me) stop(me.got ? 'silence' : me.started ? 'nospeech' : 'stall'); }, ms);
+    }
+    function write(me, text) {
+      const t = me.target;
+      const max = t.maxLength > 0 ? t.maxLength : 5000;
+      const v = (me.base + (text ? me.sep : '') + text).slice(0, max);
+      if (t.value !== v) {
+        t.value = v;
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+
+    // Cách 2: nhận dạng giọng nói của trình duyệt.
+    function start(t, btn) {
+      if (!t || !t.isConnected || t.disabled) return;
+      if (s) {
+        const same = s.target === t;
+        stop(same ? 'user' : 'switch');
+        if (same) return;
+      }
+      if (mode() === 'keyboard') { keyboard(t); return; }
+      let rec;
+      try { rec = new (getSR())(); } catch (e) { broken = true; keyboard(t); return; }
+      const base = t.value.replace(/\s+$/, '');
+      const comma = t.dataset.join === 'comma';
+      const me = {
+        rec, target: t, btn, base, started: false, got: false, err: null, reason: null, t: {},
+        sep: base ? (comma && !/[,.;:!?]$/.test(base) ? ', ' : ' ') : '',
+      };
+      s = me;
+      rec.lang = 'vi-VN';
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      const alive = () => s === me;
+      rec.onstart = rec.onaudiostart = rec.onsoundstart = rec.onspeechstart = () => {
+        if (!alive()) return;
+        me.started = true;
+        if (!me.got) idle(me, IDLE_WAIT);
+      };
+      rec.onresult = (e) => {
+        if (!alive()) return;
+        if (!t.isConnected) { stop('detached'); return; }
+        const list = [];
+        for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r && r[0]) list.push(r[0].transcript); }
+        const text = C.mergeTranscripts(list);
+        if (text) { me.got = true; write(me, text); }
+        idle(me, me.got ? SILENCE : IDLE_WAIT);
+      };
+      rec.onerror = (e) => { if (alive() && !me.err) me.err = (e && e.error) || 'unknown'; };
+      rec.onend = () => { if (alive()) finish(); };
+      setBtn(me, true);
+      hint('<b>🎙️ Đang nghe… nói tiếng Việt</b><span>Nói xong thì im lặng một chút, hoặc chạm lại nút micro.</span>', 'rec');
+      idle(me, FIRST_WAIT);
+      me.t.max = setTimeout(() => { if (alive()) stop('max'); }, MAX_MS);
+      try { rec.start(); } catch (e) { me.err = 'start-failed'; finish(); }
+    }
+
+    // Dừng phiên đang nghe. user/silence/max: dừng êm, chờ chữ cuối; còn lại: huỷ ngay.
+    function stop(reason) {
+      const me = s;
+      if (!me) return;
+      if (!me.reason) me.reason = reason;
+      const soft = reason === 'user' || reason === 'silence' || reason === 'max';
+      try { if (soft) me.rec.stop(); else me.rec.abort(); } catch (e) { /* đã dừng */ }
+      if (soft) {
+        clearTimeout(me.t.idle);
+        clearTimeout(me.t.end);
+        me.t.end = setTimeout(() => { if (s === me) finish(); }, END_WAIT);
+      } else finish();
+    }
+
+    function finish() {
+      const me = s;
+      if (!me) return;
+      s = null;
+      Object.values(me.t).forEach(clearTimeout);
+      const r = me.rec;
+      r.onstart = r.onaudiostart = r.onsoundstart = r.onspeechstart = r.onresult = r.onerror = r.onend = null;
+      setBtn(me, false);
+      hideHint();
+      report(me);
+    }
+
+    // Báo kết quả bằng tiếng Việt. Mã lỗi theo chuẩn Web Speech API (SpeechRecognitionErrorEvent.error).
+    function report(me) {
+      if (QUIET.has(me.reason)) return; // đóng bảng, rời app, đổi sang ô khác: không cần báo
+      // 'aborted' do chính app huỷ (canh giờ, dừng) thì không phải lỗi.
+      const err = me.err === 'aborted' && me.reason ? null : me.err;
+      const offer = (msg) => toast(msg, me.target.isConnected ? 'Dùng bàn phím' : null, () => keyboard(me.target), 9000);
+      const toKeyboard = (msg) => { broken = true; offer(msg); };
+      switch (err) {
+        case 'not-allowed':
+        case 'service-not-allowed':
+          return toKeyboard('Trình duyệt chưa cho phép dùng micro / nhận dạng giọng nói. Bạn vẫn dùng được phím micro trên bàn phím.');
+        case 'language-not-supported':
+          return toKeyboard('Trình duyệt này chưa nhận dạng được tiếng Việt. Hãy dùng phím micro trên bàn phím.');
+        case 'start-failed':
+          return toKeyboard('Không bật được nhận dạng giọng nói của trình duyệt. Hãy dùng phím micro trên bàn phím.');
+        case 'audio-capture':
+          return offer('Không mở được micro — có thể app khác đang dùng micro. Thử lại sau.');
+        case 'network':
+          return offer('Lỗi mạng khi nhận dạng giọng nói. Kiểm tra mạng rồi thử lại.');
+        case 'no-speech':
+          if (me.reason === 'user' && !me.got) return undefined;
+          return toast('Không nghe thấy tiếng nói. Chạm micro và nói lại.');
+        case 'aborted':
+          return toast(me.got ? 'Nghe bị ngắt giữa chừng — kiểm tra lại chữ trong ô.' : 'Đã dừng nghe.');
+        case null:
+        case undefined:
+          break;
+        default:
+          return offer(me.got ? `Nghe bị ngắt (${err}) — kiểm tra lại chữ trong ô.` : `Không nhận được giọng nói (${err}). Thử lại nhé.`);
+      }
+      if (me.reason === 'stall' && !me.got) return toKeyboard('Micro của trình duyệt không phản hồi. Hãy dùng phím micro trên bàn phím.');
+      if (!me.got && me.reason !== 'user') return toast('Không nghe thấy tiếng nói. Chạm micro và nói lại.');
+      if (me.reason === 'max') toast('Đã nghe đủ 30 giây. Chạm micro để nói tiếp.');
+      return undefined;
+    }
+
+    return {
+      start,
+      stop,
+      mode,
+      hideHint,
+      active: () => !!s,
+      // Ô đang nhận lời nói bị vẽ lại / đóng mất → dừng nghe.
+      check() {
+        if (s && !s.target.isConnected) stop('detached');
+        if (kbTarget && !kbTarget.isConnected) { kbTarget = null; hideHint(); }
+      },
+      _debug: () => (s ? { reason: s.reason, got: s.got, err: s.err, target: s.target.id } : null),
+    };
+  })();
+
+  /* ================= Trợ lý lập kế hoạch (1.7.0) ================= */
+  // Nói (hoặc gõ) các việc trong ngày → core.js tách từng việc, đọc giờ, thời lượng, mức ưu tiên, buổi →
+  // xếp việc chưa có giờ vào chỗ trống (né các việc đã có trong ngày) → xem trước → "Tạo N việc".
+  // Chạy hoàn toàn trên máy bằng quy tắc, không phải mô hình AI trên mạng; chữ không gửi đi đâu.
+  const PLAN_EXAMPLE = '8 giờ họp nhóm 1 tiếng sau đó viết báo cáo 2 tiếng 11 giờ 30 ăn trưa chiều 3 giờ gọi điện cho khách hàng 5 giờ chạy bộ 45 phút tối đọc sách 30 phút';
+  let plan = null; // { date, dayManual, text, items, skip:Set, flip:Set }
+  let planTimer = 0;
+
+  function planDays() {
+    const t0 = todayStr(), t1 = addDays(t0, 1);
+    const days = [[t0, 'Hôm nay'], [t1, 'Ngày mai']];
+    if (ui.date > t1) days.push([ui.date, fmtShort(ui.date)]);
+    return days;
+  }
+  function openPlanner() {
+    const t0 = todayStr();
+    draft = null;
+    plan = { date: ui.date >= t0 ? ui.date : t0, dayManual: false, text: '', items: [], skip: new Set(), flip: new Set() };
+    openSheet(`
+      <div class="sheet-head">
+        <button class="text-btn" type="button" data-action="close-sheet">Huỷ</button>
+        <h2>Trợ lý lập kế hoạch</h2>
+        <span></span>
+      </div>
+      <div class="sheet-body">
+        <p class="plan-intro">Nói hoặc gõ các việc muốn làm. App tự tách từng việc, đọc giờ, thời lượng, mức Gấp / Quan trọng, rồi xếp việc chưa có giờ vào chỗ trống trong ngày.</p>
+        <div class="chips" id="plan-days" role="group" aria-label="Lập kế hoạch cho ngày"></div>
+        ${vfield(`<textarea id="plan-text" class="input" data-input="plan-text" data-join="comma" rows="4" maxlength="4000" placeholder="Ví dụ: 8 giờ họp nhóm 1 tiếng, sau đó viết báo cáo 2 tiếng, chiều 3 giờ gọi điện cho khách hàng, tối chạy bộ 45 phút"></textarea>`, 'plan-text', true)}
+        <div class="plan-tools"><button class="text-btn sm" type="button" data-action="plan-example">Điền câu ví dụ</button><span class="plan-count" id="plan-count"></span></div>
+        <div id="plan-out" class="plan-out" aria-live="polite"></div>
+        <button class="btn block primary" type="button" id="plan-create" data-action="plan-create" disabled>Tạo việc</button>
+        <p class="set-note">Chạy ngay trên máy bằng quy tắc đọc câu tiếng Việt, không gửi chữ của bạn đi đâu. Thời lượng ghi “ước tính” là app tự đoán vì bạn không nói; giờ ghi “đoán” thì chạm vào để đổi sáng ↔ chiều. Tạo xong vẫn sửa từng việc như bình thường.</p>
+      </div>`);
+    planRefresh();
+  }
+  function planSetDay(d) {
+    if (!plan || !RE_DATE.test(d || '')) return;
+    plan.date = d;
+    plan.dayManual = true;
+    planRefresh();
+  }
+  function planCompute() {
+    const t0 = todayStr();
+    let parsed = C.parsePlan(plan.text, { nowMin: plan.date === t0 ? nowMin() : null });
+    // Nói "ngày mai", "sáng mai"... mà chưa tự chọn ngày → chuyển sang ngày mai.
+    if (parsed.date === 'tomorrow' && !plan.dayManual && plan.date === t0) {
+      plan.date = addDays(t0, 1);
+      parsed = C.parsePlan(plan.text, { nowMin: null });
+    }
+    const date = plan.date;
+    ensureRange(date, date);
+    const busy = tasksOn(date).filter((t) => t.start).map((t) => ({ s: toMin(t.start), e: Math.min(1440, toMin(t.start) + (t.duration || 30)), title: t.title }));
+    // Khoá nhận diện từng việc (tên + lần xuất hiện) để "bỏ" / "đổi sáng-chiều" vẫn giữ khi nói thêm chữ.
+    const seen = {};
+    parsed.items.forEach((it) => {
+      const k = it.title.toLocaleLowerCase('vi');
+      seen[k] = (seen[k] || 0) + 1;
+      it.key = `${k}#${seen[k]}`;
+    });
+    const items = parsed.items
+      .filter((it) => !plan.skip.has(it.key))
+      .map((it) => {
+        if (it.start != null && it.timeGuess && plan.flip.has(it.key)) return Object.assign({}, it, { start: (it.start + 720) % 1440 });
+        return it;
+      });
+    plan.items = C.schedulePlan(items, {
+      nowMin: date === t0 ? nowMin() : null,
+      dayStart: toMin(state.settings.morning),
+      dayEnd: toMin(state.settings.evening),
+      busy,
+    });
+    plan.hidden = parsed.items.length - items.length;
+  }
+  function planRowHTML(it, i) {
+    const time = it.start == null ? '<span class="pr-time none">—</span>'
+      : it.timeGuess
+        ? `<button class="pr-time guess" type="button" data-action="plan-flip" data-i="${i}" aria-label="${fromMin(it.start)}, giờ đoán — chạm để đổi sáng hay chiều">${fromMin(it.start)}<small>đoán ⇅</small></button>`
+        : `<span class="pr-time">${fromMin(it.start)}</span>`;
+    const tags = [
+      `<span>${esc(fmtDur(it.duration))}${it.durGuess ? ' <i class="tag">ước tính</i>' : ''}</span>`,
+      it.start == null ? '' : it.auto ? '<i class="tag auto">tự xếp</i>' : '<i class="tag said">giờ bạn nói</i>',
+      it.priority !== 3 ? `<i class="tag pri p${it.priority}">${esc(PRIO[it.priority])}</i>` : '',
+    ].join('');
+    return `<div class="plan-row${it.notes.length ? ' warn' : ''}">
+      ${time}
+      <div class="pr-main"><div class="pr-title">${esc(it.title)}</div><div class="pr-meta">${tags}</div>
+        ${it.notes.length ? `<div class="pr-note">${ICON.alert}<span>${esc(it.notes.join(' · '))}</span></div>` : ''}</div>
+      <button class="icon-btn sm" type="button" data-action="plan-remove" data-i="${i}" aria-label="Bỏ “${esc(it.title)}”">${ICON.close}</button>
+    </div>`;
+  }
+  function planRefresh() {
+    clearTimeout(planTimer);
+    if (!plan || !$('#plan-out')) return;
+    planCompute();
+    $('#plan-days').innerHTML = planDays().map(([d, l]) => `<button class="chip ${plan.date === d ? 'on' : ''}" type="button" data-action="plan-day" data-value="${d}" aria-pressed="${plan.date === d}">${esc(l)}</button>`).join('');
+    const n = plan.items.length;
+    const out = $('#plan-out');
+    if (!plan.text.trim()) out.innerHTML = '<div class="plan-empty">Các việc app nhận ra sẽ hiện ở đây.</div>';
+    else if (!n) out.innerHTML = `<div class="plan-empty">${plan.hidden ? 'Bạn đã bỏ hết các việc.' : 'Chưa nhận ra việc nào. Thử nói rõ hơn, ví dụ: “9 giờ họp nhóm, sau đó viết báo cáo 2 tiếng”.'}</div>`;
+    else out.innerHTML = plan.items.map((it) => planRowHTML(it, plan.items.indexOf(it))).join('');
+    const unsched = plan.items.filter((it) => it.start == null).length;
+    $('#plan-count').textContent = n ? `${n} việc${unsched ? ` · ${unsched} chưa có giờ` : ''}${plan.hidden ? ` · đã bỏ ${plan.hidden}` : ''}` : '';
+    const btn = $('#plan-create');
+    btn.disabled = !n;
+    const lab = planDays().find(([d]) => d === plan.date);
+    btn.textContent = n ? `Tạo ${n} việc cho ${lab ? lab[1].toLocaleLowerCase('vi') : fmtShort(plan.date)}` : 'Tạo việc';
+  }
+  function planInput(v) {
+    if (!plan) return;
+    plan.text = v.slice(0, 4000);
+    clearTimeout(planTimer);
+    planTimer = setTimeout(planRefresh, 180);
+  }
+  function planRemove(i) {
+    const it = plan && plan.items[i];
+    if (!it) return;
+    plan.skip.add(it.key);
+    planRefresh();
+  }
+  function planFlip(i) {
+    const it = plan && plan.items[i];
+    if (!it || !it.timeGuess) return;
+    if (plan.flip.has(it.key)) plan.flip.delete(it.key); else plan.flip.add(it.key);
+    planRefresh();
+  }
+  function planExample() {
+    const ta = $('#plan-text');
+    if (!ta) return;
+    ta.value = PLAN_EXAMPLE;
+    plan.text = PLAN_EXAMPLE;
+    planRefresh();
+  }
+  function planCreate() {
+    if (!plan) return;
+    planCompute();
+    const items = plan.items;
+    if (!items.length) return;
+    const date = plan.date;
+    const now = Date.now();
+    const ids = [];
+    items.forEach((it, k) => {
+      const start = it.start != null ? fromMin(it.start) : null;
+      const id = uid();
+      ids.push(id);
+      state.tasks.push({
+        id, title: it.title.slice(0, 200), date, start,
+        duration: Math.max(5, Math.min(720, Math.round(it.duration) || 30)),
+        remind: start ? state.settings.remindDefault : null,
+        priority: [1, 2, 3, 4].includes(it.priority) ? it.priority : 3,
+        note: '', done: false, doneAt: null, createdAt: now + k, repeatId: null, origDate: null, focusMin: 0, shortcutAt: null,
+      });
+    });
+    commit();
+    const lab = relLabel(date) || fmtShort(date);
+    plan = null;
+    closeSheet(true);
+    ui.tab = 'today';
+    ui.date = date;
+    render();
+    window.scrollTo(0, 0);
+    toast(`Đã tạo ${ids.length} việc cho ${lab.toLocaleLowerCase('vi')}`, 'Hoàn tác', () => {
+      const set = new Set(ids);
+      state.tasks = state.tasks.filter((t) => !set.has(t.id));
+      commit();
+      render();
+      toast('Đã bỏ các việc vừa tạo');
+    }, 7000);
+  }
+
   /* ================= Điều hướng ================= */
   function setTab(tab) {
     if (ui.tab === tab) {
@@ -2736,6 +3152,14 @@
       case 'workout-unmark': workoutMark(false); break;
       case 'demo-enter': enterDemo(); break;
       case 'demo-exit': exitDemo(); break;
+      case 'voice': Voice.start(document.getElementById(el.dataset.target), el); break;
+      case 'voice-hint-close': if (Voice.active()) Voice.stop('user'); Voice.hideHint(); break;
+      case 'open-planner': openPlanner(); break;
+      case 'plan-day': planSetDay(el.dataset.value); break;
+      case 'plan-remove': planRemove(Number(el.dataset.i)); break;
+      case 'plan-flip': planFlip(Number(el.dataset.i)); break;
+      case 'plan-example': planExample(); break;
+      case 'plan-create': planCreate(); break;
       case 'habit-suggest':
         state.habits.push({ id: uid(), name: el.dataset.name, icon: el.dataset.icon, time: RE_TIME.test(el.dataset.time || '') ? el.dataset.time : null, kind: el.dataset.kind === 'exercise' ? 'exercise' : '', createdAt: Date.now() });
         commit();
@@ -2874,6 +3298,7 @@
       }
       return;
     }
+    if (t.dataset.input === 'plan-text') { planInput(t.value); return; }
     if (t.dataset.input === 'review-note') {
       reviewOf(ui.reviewDate).note = t.value.slice(0, 5000);
       commit();
@@ -2887,6 +3312,7 @@
       commit();
       if (k === 'wakeLock') applyWakeLock().then(updateWakeStatus);
       if (k === 'calm') applyCalm();
+      if (k === 'autoHideNav') showNav();
       if (deskOpen && (k === 'deskDim' || k === 'dimFrom' || k === 'dimTo')) renderDesk();
     }
   }
@@ -2929,6 +3355,8 @@
 
   ['touchend', 'click', 'keydown'].forEach((ev) => document.addEventListener(ev, unlockAudio, { passive: true }));
   document.addEventListener('touchstart', () => {}, { passive: true }); // bật hiệu ứng :active trên iOS
+  // Chạm bong bóng hướng dẫn giọng nói không làm ô chữ mất con trỏ (bàn phím không bị đóng).
+  ['pointerdown', 'mousedown'].forEach((ev) => $('#voice-hint').addEventListener(ev, (e) => e.preventDefault()));
 
   // Giữ bảng trượt nằm trên bàn phím iOS.
   function updateViewportVars() {
@@ -2947,7 +3375,7 @@
 
   function canRerender() {
     const ae = document.activeElement;
-    return !sheetOpen() && !(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+    return !sheetOpen() && !Voice.active() && !(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
   }
 
   let lastMinute = -1;
@@ -2986,7 +3414,8 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { flush(); return; }
+    if (document.visibilityState === 'hidden') { Voice.stop('hidden'); flush(); return; }
+    showNav(); // mở lại app: hiện thanh tab một lúc rồi mới ẩn
     syncToday();
     checkReminders();
     if (bannerItem) showBanner(true);
@@ -3178,6 +3607,7 @@
       await flush();
     }
     render();
+    showNav();
     checkReminders();
     checkFocusEnd();
     ensureTicker();
