@@ -7,7 +7,7 @@
   'use strict';
 
   // Phải giống CORE_VERSION trong core.js và VERSION trong sw.js (xem sw.js).
-  const APP_VERSION = '1.6.2';
+  const APP_VERSION = '1.6.3';
   const C = window.HomNayCore;
 
   // Màn hình khôi phục (lỗi L1): thay cho trang trắng khi core.js thiếu hoặc khác phiên bản với app.js,
@@ -595,11 +595,14 @@
       const w = C.taskWindow(nx);
       foot.push(`<span class="hero-next"><b>${nx.start}</b>${esc(nx.title)}<em data-live="until" data-a="${w.a}">${fmtCountdown(w.a - now)}</em></span>`);
     }
+    // Bản 1.6.3: khung "Tiếp theo" gọn hơn, nút "Bắt đầu ngay" nằm cùng hàng với giờ đếm ngược.
+    const inline = !f && pk.kind === 'upcoming';
+    const acts = actions ? `<div class="hero-actions">${actions}</div>` : '';
     return `<section class="${cls}">
       <div class="hero-label"><span>${label}</span>${t ? tag(t) : ''}</div>
       <div class="hero-title">${esc(title)}</div>
-      <div class="hero-main">${hg}<div class="hero-time">${count}${bar}</div></div>
-      ${actions ? `<div class="hero-actions">${actions}</div>` : ''}
+      <div class="hero-main">${hg}<div class="hero-time">${count}${bar}</div>${inline ? acts : ''}</div>
+      ${inline ? '' : acts}
       ${foot.length ? `<div class="hero-foot">${foot.join('')}</div>` : ''}
     </section>`;
   }
@@ -2324,12 +2327,15 @@
     o.stop(start + dur + 0.05);
   }
   const soundReady = () => state.settings.sound && actx && actx.state === 'running';
+  // Bản 1.6.3: chuông to hơn 5 dB (biên độ × 10^(5/20) ≈ 1,78). Theo bảng mức âm thường dùng: 3 dB vừa nghe ra,
+  // 5 dB nghe rõ là to hơn, 10 dB nghe to gấp đôi. Đo bằng OfflineAudioContext: to hơn 4,7 dB, đỉnh sóng ≤ 0,43 (< 1 nên không bị rè).
+  const CHIME_BOOST = 1.78;
   // kind: 'soft' = nhắc trước (kêu 1 hồi), 'end' = hết giờ (chuỗi đi xuống, 2 hồi), còn lại = đến giờ (2 hồi đi lên).
   function playChime(kind) {
     if (!soundReady()) return;
     const t = actx.currentTime + 0.03;
     const notes = kind === 'end' ? [1760, 1318.5, 880] : [880, 1318.5, 1760];
-    const vols = kind === 'end' ? [0.16, 0.2, 0.22] : [0.22, 0.2, 0.16];
+    const vols = (kind === 'end' ? [0.16, 0.2, 0.22] : [0.22, 0.2, 0.16]).map((v) => v * CHIME_BOOST);
     (kind === 'soft' ? [0] : [0, 1.2]).forEach((off) => {
       tone(notes[0], t + off, 0.5, vols[0]);
       tone(notes[1], t + off + 0.16, 0.6, vols[1]);

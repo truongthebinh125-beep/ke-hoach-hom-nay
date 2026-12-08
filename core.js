@@ -6,7 +6,7 @@
   'use strict';
 
   // Phải giống APP_VERSION trong app.js và VERSION trong sw.js (xem sw.js).
-  const CORE_VERSION = '1.6.2';
+  const CORE_VERSION = '1.6.3';
 
   /* ---------- Ngày giờ ---------- */
   const pad = (n) => String(n).padStart(2, '0');

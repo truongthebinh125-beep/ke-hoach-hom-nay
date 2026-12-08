@@ -527,22 +527,25 @@ textarea.input { resize: vertical; min-height: 88px; line-height: var(--lh-body)
 #toast button { color: var(--toast-act); font-weight: var(--fw-semi); white-space: nowrap; }
 
 /* ---------- Nhắc việc ---------- */
+/* Bản 1.6.3: ô thông báo gọn hơn (lề, biểu tượng, chữ và nút đều nhỏ lại). */
 #banner {
-  position: fixed; z-index: 70; left: 12px; right: 12px; top: calc(var(--safe-t) + 10px);
-  max-width: 560px; margin: 0 auto;
-  background: var(--card); border-radius: 18px; padding: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+  position: fixed; z-index: 70; left: 12px; right: 12px; top: calc(var(--safe-t) + 8px);
+  max-width: 520px; margin: 0 auto;
+  background: var(--card); border-radius: 16px; padding: 10px 12px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.26);
   transform: translateY(calc(-100% - 40px)); transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 #banner.show { transform: none; }
-.banner-top { display: flex; gap: 12px; align-items: center; }
-.banner-icon { width: 42px; height: 42px; border-radius: 12px; background: var(--accent-grad); color: var(--accent-text); display: grid; place-items: center; flex: none; }
-.banner-icon svg { width: 22px; height: 22px; }
-.banner-text { min-width: 0; }
-.banner-text b { display: block; font-size: var(--fs-body); overflow-wrap: anywhere; }
-.banner-text span { font-size: var(--fs-sub); color: var(--muted); }
-.banner-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-.banner-actions .btn { padding: 0 6px; }
+.banner-top { display: flex; gap: 10px; align-items: center; }
+.banner-icon { width: 32px; height: 32px; border-radius: 9px; background: var(--accent-grad); color: var(--accent-text); display: grid; place-items: center; flex: none; }
+.banner-icon svg { width: 18px; height: 18px; }
+.banner-text { min-width: 0; line-height: 1.3; }
+.banner-text b { display: block; font-size: var(--fs-sub); overflow-wrap: anywhere; }
+.banner-text span { font-size: var(--fs-foot); color: var(--muted); }
+.banner-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+/* Nút cao 34 như nút nhỏ (.btn.sm); lớp ::after trong suốt nới vùng chạm lên 44. */
+.banner-actions .btn { position: relative; min-height: 34px; padding: 0 6px; border-radius: 10px; }
+.banner-actions .btn::after { content: ""; position: absolute; inset: -5px 0; }
 .banner-actions.two { grid-template-columns: repeat(2, 1fr); }
 
 /* ---------- Mức ưu tiên ---------- */
@@ -639,6 +642,18 @@ textarea.input { resize: vertical; min-height: 88px; line-height: var(--lh-body)
 @media (prefers-color-scheme: dark) {
   .hero.h-next { background: linear-gradient(135deg, #a3e635 0%, #22c55e 50%, #14b8a6 100%); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3); }
 }
+/* Bản 1.6.3: "Tiếp theo" gọn hơn (việc chưa tới giờ không cần to như khung "Đang làm"):
+   tên việc 20px, đồng hồ cát và số đếm ngược nhỏ lại, nút "Bắt đầu ngay" lên cùng hàng với số đếm ngược. */
+.hero.h-next { padding: 12px 16px; border-radius: 20px; }
+.hero.h-next::before { right: -50px; top: -60px; width: 160px; height: 160px; }
+.hero.h-next .hero-title { font-size: var(--fs-t3); margin-top: 4px; }
+.hero.h-next .hero-main { margin-top: 8px; gap: 12px; }
+.hero.h-next .hg.big { width: 30px; height: 48px; }
+.hero.h-next .hg-glass { stroke-width: 3; }
+.hero.h-next .hero-count { font-size: var(--fs-t1); }
+.hero.h-next .hero-time small { margin-top: 2px; }
+.hero.h-next .hero-main .hero-actions { flex: none; margin-top: 0; }
+.hero.h-next .hero-foot { margin-top: 10px; padding-top: 8px; }
 .hero.h-break { background: linear-gradient(135deg, #15803d 0%, #047857 55%, #0f766e 100%); }
 .hero.h-idle { background: linear-gradient(135deg, #0f766e 0%, #0e7490 55%, #0369a1 100%); }
 .hero.h-over { background: linear-gradient(135deg, #dc2626 0%, #b91c1c 50%, #7f1d1d 100%); --sand: #fecdd3; animation: over-pulse 1.8s ease-in-out infinite; }
@@ -748,7 +763,7 @@ body.calm .desk-inner { transition: none; }
 .day-info { align-self: stretch; justify-content: center; }      /* dòng ngày ở trang Tuần: cao bằng ô thứ (50) */
 .col { position: relative; }
 .col::after { content: ""; position: absolute; inset: 0 -4px; }  /* cột biểu đồ 7 ngày: rộng 43 → 51, chạm vào nhau ở giữa khe */
-.banner-emoji { font-size: 22px; line-height: 1; }
+.banner-emoji { font-size: 18px; line-height: 1; }
 
 /* ---------- Việc lặp lại ---------- */
 .day-picks { margin-top: 8px; }

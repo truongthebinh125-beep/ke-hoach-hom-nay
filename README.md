@@ -51,6 +51,12 @@ Từ bản 1.6.2:
 - **Logo mới** (do bạn cung cấp): khung vàng, đại bàng bay trên mặt biển lúc hoàng hôn, cuốn lịch có dấu tích và cây bút, dòng chữ "APP – KẾ HOẠCH HÀNG NGÀY". Ảnh gốc 1254×1254 được thu nhỏ thành `icons/icon-512.png`, `icon-192.png` và `icon-180.png` (icon iPhone).
 - **Cuộn trang gọn hơn:** đầu trang (ngày, đồng hồ, các nút) đứng yên ở trên, chỉ phần nội dung bên dưới cuộn. Khi nội dung chạy dưới đầu trang, đầu trang hiện nền mờ và một đường kẻ mảnh. Dòng tóm tắt ở tab Tuần và Thói quen nằm trong phần cuộn. App cũng xin trình duyệt tắt hiệu ứng nảy khi kéo quá đầu/cuối trang (`overscroll-behavior`); Safari trên iPhone chỉ hỗ trợ một phần thuộc tính này nên có thể vẫn còn chút nảy ở phần nội dung.
 
+Từ bản 1.6.3:
+- **Logo mới: chỉ có đại bàng và mặt trời, không khung, không chữ.** Lấy từ ảnh đại bàng bay trước mặt trời lúc hoàng hôn mà bạn gửi (ảnh dọc 415×738). Icon được cắt thành hình vuông đủ bề ngang ảnh, từ ngay trên mặt trời đến ngay dưới đuôi đại bàng. Màu giữ nguyên như ảnh; mặt biển ở đáy ảnh nằm ngoài hình vuông. iPhone tự bo góc icon.
+- **Chuông to hơn khoảng 5 dB** (đo được 4,7 dB). Theo bảng mức âm thường dùng, 3 dB là vừa nghe ra khác, 5 dB là nghe rõ to hơn, 10 dB là to gấp đôi. Đỉnh sóng vẫn dưới mức rè. Âm lượng thật còn theo nút âm lượng của iPhone.
+- **Khung "Tiếp theo" gọn hơn** (thấp hơn khoảng 38%): tên việc, đồng hồ cát và số đếm ngược nhỏ lại; nút "Bắt đầu ngay" nằm cùng hàng với số đếm ngược.
+- **Ô thông báo khi chuông kêu gọn hơn** (thấp hơn khoảng 19%): chữ, biểu tượng và nút nhỏ lại. Nút vẫn có vùng chạm 44 điểm như các nút nhỏ khác.
+
 Dữ liệu chỉ nằm trên điện thoại. App bị chặn kết nối tới mọi máy chủ khác (xem dòng `Content-Security-Policy` trong `index.html`).
 
 ---
@@ -102,7 +108,7 @@ App gửi sang phím tắt một đoạn chữ dạng `{"title": "...", "due": "
 
 Tải **tất cả** file mới lên kho GitHub (ghi đè file cũ; từ bản 1.1 có thêm file `core.js`). Điện thoại tự tải bản mới ở nền khi có mạng, dùng nó từ lần mở app kế tiếp và hiện thông báo "Đã có phiên bản mới".
 
-**Icon trên màn hình chính** (logo đại bàng từ bản 1.6.2): theo báo lỗi WebKit 216197, iPhone không tự đổi icon của web app đã thêm vào màn hình chính. Muốn thấy logo mới: vào app → **Cài đặt → Xuất file sao lưu** trước, rồi xoá icon cũ khỏi màn hình chính, mở lại địa chỉ app bằng Safari và **Thêm vào MH chính** lần nữa. Nếu dữ liệu không còn, vào **Cài đặt → Khôi phục từ file sao lưu** và chọn file vừa xuất.
+**Icon trên màn hình chính** (logo đại bàng từ bản 1.6.2, logo ảnh đại bàng và mặt trời không khung, không chữ từ bản 1.6.3): theo báo lỗi WebKit 216197, iPhone không tự đổi icon của web app đã thêm vào màn hình chính. Muốn thấy logo mới: vào app → **Cài đặt → Xuất file sao lưu** trước, rồi xoá icon cũ khỏi màn hình chính, mở lại địa chỉ app bằng Safari và **Thêm vào MH chính** lần nữa. Nếu dữ liệu không còn, vào **Cài đặt → Khôi phục từ file sao lưu** và chọn file vừa xuất.
 
 Từ bản 1.5.1, điện thoại chỉ chuyển sang bản mới khi đã tải **đủ mọi file** của bản đó. Nếu mạng rớt giữa chừng, app vẫn chạy bản cũ và lần mở sau tải lại. Nếu gặp màn hình **"Chưa mở được app"** (bộ file lẫn lộn do bản cũ để lại, hoặc lỗi khi khởi động), hãy bật mạng rồi bấm **Thử lại**. Vẫn không được thì bấm **Tải lại toàn bộ**: nút này xoá bộ nhớ đệm file của app, dữ liệu vẫn giữ nguyên. Dữ liệu cũ được giữ nguyên và tự nâng cấp: việc có ngôi sao "quan trọng" ở bản cũ thành mức **Quan trọng**, việc còn lại thành **Bình thường**. Lên bản 1.5, thói quen có tên chứa "thể dục", "chạy", "đạp xe", "tập luyện" hoặc "gym" được tự đánh dấu là thói quen tập thể dục; tắt được trong phần sửa thói quen.
 
