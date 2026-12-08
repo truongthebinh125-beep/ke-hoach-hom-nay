@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "Hôm Nay – Kế hoạch ngày",
+  "short_name": "Hôm Nay",
+  "description": "Kế hoạch ngày đơn giản: việc theo giờ, thói quen, tổng kết.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f6fb",
+  "theme_color": "#f3f6fb",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

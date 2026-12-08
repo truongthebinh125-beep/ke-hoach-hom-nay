@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Chính sách bảo mật: app chỉ được tải file của chính nó, không được gửi dữ liệu tới máy chủ nào khác. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Hôm Nay</title>
+  <meta name="description" content="Kế hoạch ngày đơn giản: việc theo giờ, thói quen, tổng kết.">
+  <meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0f14" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Hôm Nay">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="view"></main>
+
+  <button id="fab" class="fab" type="button" data-action="fab" aria-label="Thêm việc">
+    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+
+  <nav id="tabbar" class="tabbar" aria-label="Điều hướng"></nav>
+
+  <button id="focus-pill" class="focus-pill" type="button" data-action="open-desk" hidden aria-label="Mở hẹn giờ tập trung">
+    <span id="pill-icon" class="pill-icon"></span><b id="pill-time"></b><span id="pill-title" class="pill-title"></span>
+  </button>
+
+  <div id="desk" class="desk" hidden></div>
+  <div id="sheet-root" hidden></div>
+  <div id="banner" role="alert"></div>
+  <div id="toast" role="status"></div>
+  <input type="file" id="import-file" accept=".json,application/json" hidden>
+
+  <noscript><p style="padding:24px">Cần bật JavaScript để dùng app.</p></noscript>
+  <script src="core.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
